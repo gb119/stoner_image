@@ -21,7 +21,16 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: python -m pip install build twine
+      - run: python -m pip install build twine -r docs/requirements.txt
+      - name: Install HTML Help Workshop
+        run: choco install html-help-workshop --version=1.32.1 --yes --no-progress
+      - name: Compile the User Guide
+        run: python scripts/build_chm.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compiled-user-guide
+          path: src/stoner_image/help/stoner_image.chm
+          if-no-files-found: error
       - run: python -m build
       - run: python -m twine check dist/*
       - name: Smoke-test the installed wheel
@@ -31,6 +40,11 @@ jobs:
           python -m pip install "$wheel"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -I -m stoner_image --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -c @'
+          from importlib.resources import files
+          assert files('stoner_image').joinpath('help', 'stoner_image.chm').read_bytes().startswith(b'ITSF')
+          '@
       - uses: actions/upload-artifact@v4
         with:
           name: python-packages
@@ -38,6 +52,7 @@ jobs:
           if-no-files-found: error
 
   conda:
+    needs: wheel
     runs-on: windows-latest
     defaults:
       run:
@@ -46,6 +61,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: compiled-user-guide
+          path: ${{ runner.temp }}/compiled-user-guide
+      - name: Stage the compiled User Guide
+        run: |
+          $guide = Join-Path $env:RUNNER_TEMP 'compiled-user-guide/stoner_image.chm'
+          Copy-Item -LiteralPath $guide -Destination 'src/stoner_image/help/stoner_image.chm'
       - uses: conda-incubator/setup-miniconda@fc2d68f6413eb2d87b895e92f8584b5b94a10167
         with:
           miniforge-version: latest
@@ -54,6 +77,8 @@ jobs:
           channel-priority: strict
           conda-build-version: "*"
       - name: Build and test the Conda package
+        env:
+          CONDA_BLD_PATH: ${{ runner.temp }}/stoner-image-conda-build
         run: |
           $conda = Join-Path $env:CONDA 'Scripts\conda.exe'
           & $conda run --no-capture-output --name base conda-build conda-recipe --override-channels -c conda-forge --no-anaconda-upload --package-format 2 --output-folder conda-dist

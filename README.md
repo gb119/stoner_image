@@ -1,5 +1,9 @@
 # Stoner Image
 
+[![Tests](https://github.com/gb119/stoner_image/actions/workflows/tests.yml/badge.svg)](https://github.com/gb119/stoner_image/actions/workflows/tests.yml)
+[![Codacy Badge](https://app.codacy.com/project/badge/Grade/df9cf65817b84bcdbbeeff26d33ec4e4)](https://app.codacy.com/gh/gb119/stoner_image/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade)
+[![Docs][docs-badge]][published-docs]
+
 Stoner Image measures the projected area of objects in digital microscope images.
 It can open saved images or capture a frame from a camera available to Windows.
 Set the image scale by entering a value in pixels per centimetre or by marking
@@ -139,6 +143,11 @@ Open `docs/_build/html/index.html` after the build. The documentation workflow
 checks pull requests and publishes documentation changes from `main` when the
 repository's Pages source is set to **GitHub Actions**.
 
+On Windows, install [HTML Help Workshop][html-help-workshop] and run
+`conda run -n stoner_image python scripts/build_chm.py` to refresh the bundled
+offline guide before packaging. The Packages workflow builds the CHM from the
+same Sphinx sources and includes it in the wheel and Conda package.
+
 ```powershell
 $env:QT_QPA_PLATFORM = 'offscreen'
 $env:QT_QPA_FONTDIR = 'C:\Windows\Fonts'
@@ -152,7 +161,7 @@ conda run -n stoner_image conda-build conda-recipe `
   --package-format 2 --output-folder conda-dist
 ```
 
-The Conda recipe builds from the current Git commit. GitHub Actions tests the
+The Conda recipe builds from the current checkout. GitHub Actions tests the
 application on Windows and uploads the wheel, source distribution, and Conda
 package as workflow artifacts. The [installation guide](docs/installation.rst)
 covers both the wheel and the Conda package.
@@ -163,3 +172,6 @@ The test workflow uploads coverage for pushes to `main` when the secret is set.
 
 [qt-multimedia]: https://doc.qt.io/qt-6/qtmultimedia-index.html
 [codacy]: https://docs.codacy.com/coverage-reporter/
+[docs-badge]: https://github.com/gb119/stoner_image/actions/workflows/docs.yml/badge.svg?branch=main
+[published-docs]: https://gb119.github.io/stoner_image/index.html
+[html-help-workshop]: https://community.chocolatey.org/packages/html-help-workshop/1.32.1

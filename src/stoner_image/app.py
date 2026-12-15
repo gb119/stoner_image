@@ -10,8 +10,8 @@ from time import monotonic
 import numpy as np
 from numpy.typing import NDArray
 
-from PyQt6.QtCore import QLibraryInfo, QSettings, Qt, QTimer
-from PyQt6.QtGui import QAction, QIcon, QImageReader, QKeySequence, QPalette
+from PyQt6.QtCore import QLibraryInfo, QSettings, Qt, QTimer, QUrl
+from PyQt6.QtGui import QAction, QDesktopServices, QIcon, QImageReader, QKeySequence, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -40,6 +40,8 @@ from .viewer import ChannelHistograms, ImageView
 
 MICROMETRES_PER_CENTIMETRE = 10_000
 SETTINGS_ID = ("gb119", "Stoner Image")
+USER_GUIDE_FILE = Path(__file__).with_name("help") / "stoner_image.chm"
+USER_GUIDE_URL = "https://gb119.github.io/stoner_image/index.html"
 
 
 class MainWindow(QMainWindow):
@@ -208,12 +210,34 @@ class MainWindow(QMainWindow):
         self.cancel_action = selection.addAction("&Cancel", QKeySequence("Escape"), self._cancel)
         selection.insertAction(self.remove_action, self.accept_action)
         selection.insertAction(self.remove_action, self.exclude_action)
+
+        help_menu = self.menuBar().addMenu("&Help")
+        help_menu.addAction("&User Guide", QKeySequence.StandardKey.HelpContents, self._open_user_guide)
+        about = help_menu.addAction("&About Stoner Image", self._show_about)
+        about.setMenuRole(QAction.MenuRole.NoRole)
+
         self.controls.dilate.setDefaultAction(self.dilate_action)
         self.controls.erode.setDefaultAction(self.erode_action)
         self.controls.accept.setDefaultAction(self.accept_action)
         self.controls.exclude.setDefaultAction(self.exclude_action)
         self.controls.remove.setDefaultAction(self.remove_action)
         self.controls.cancel.setDefaultAction(self.cancel_action)
+
+    def _open_user_guide(self) -> None:
+        """Open the bundled Windows user guide or its online counterpart."""
+        if sys.platform == "win32" and USER_GUIDE_FILE.is_file():
+            try:
+                # The Windows file association opens the fixed, bundled CHM.
+                os.startfile(USER_GUIDE_FILE)  # nosec B606
+                return
+            except OSError:
+                pass
+        if not QDesktopServices.openUrl(QUrl(USER_GUIDE_URL)):
+            QMessageBox.warning(self, "User Guide", f"Could not open the User Guide. Visit {USER_GUIDE_URL}.")
+
+    def _show_about(self) -> None:
+        """Show the installed application version."""
+        QMessageBox.about(self, "About Stoner Image", f"Stoner Image\nVersion {version('stoner-image')}")
 
     def _open_preferences(self) -> None:
         """Open the appearance dialog with the current preferences."""

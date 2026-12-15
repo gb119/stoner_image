@@ -5,8 +5,7 @@ package:
   version: {{ version }}
 
 source:
-  git_url: ..
-  git_rev: HEAD
+  path: ..
 
 build:
   number: 0
@@ -33,6 +32,9 @@ test:
     - stoner_image.app
   commands:
     - stoner-image --version
+    - >-
+      python -c "from importlib.resources import files;
+      assert files('stoner_image').joinpath('help', 'stoner_image.chm').read_bytes().startswith(b'ITSF')"
 
 about:
   home: https://github.com/gb119/stoner_image

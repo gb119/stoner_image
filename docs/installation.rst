@@ -70,4 +70,12 @@ Open :menuselection:`Edit --> Preferences` to choose the system theme, Light
 or Dark. Choose the system font size or a size in points. Restart Stoner
 Image to apply a new font size.
 
+Open the user guide and check the version
+-----------------------------------------
+
+Choose :menuselection:`Help --> User Guide` to open this guide. On Windows,
+the application opens the bundled copy for offline use when it is available.
+Otherwise, it opens the online guide in your browser. Choose
+:menuselection:`Help --> About Stoner Image` to see the installed version.
+
 .. _Packages workflow: https://github.com/gb119/stoner_image/actions/workflows/packages.yml

@@ -28,7 +28,7 @@ dev = ["pytest>=8", "pytest-qt>=4.4", "pytest-cov>=6", "ruff>=0.11", "build", "t
 where = ["src"]
 
 [tool.setuptools.package-data]
-stoner_image = ["resources/stoner-image.ico"]
+stoner_image = ["resources/stoner-image.ico", "help/stoner_image.chm"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

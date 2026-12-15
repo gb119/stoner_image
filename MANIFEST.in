@@ -1,1 +1,2 @@
 include scripts/install_windows_start_menu.ps1
+include src/stoner_image/help/stoner_image.chm
