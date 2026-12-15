@@ -1,6 +1,7 @@
 """Connected pixel selection and calibrated area in image coordinates."""
 
 from dataclasses import dataclass
+from math import ceil, floor
 from typing import Literal
 
 import numpy as np
@@ -8,6 +9,7 @@ from numpy.typing import NDArray
 from scipy import ndimage
 
 type Pixel = tuple[int, int]  # x, y
+type ImagePoint = tuple[float, float]
 type Bounds = tuple[tuple[int, int], ...]  # R, G, B, greyscale
 type HistogramCounts = tuple[NDArray[np.intp], ...]
 type ROIShape = Literal["rectangle", "ellipse"]
@@ -43,24 +45,55 @@ class ROI:
 
 
 @dataclass(frozen=True, slots=True)
+class Polygon:
+    """A closed outline through ordered vertices in image coordinates."""
+
+    vertices: tuple[ImagePoint, ...]
+
+    def pixel_mask(self, rows: slice, columns: slice) -> NDArray[np.bool_]:
+        """Fill pixel centres by the even-odd rule and include centres on edges."""
+        x = np.arange(columns.start, columns.stop) + 0.5
+        y = np.arange(rows.start, rows.stop) + 0.5
+        inside = np.zeros((y.size, x.size), dtype=bool)
+        boundary = np.zeros_like(inside)
+        ends = self.vertices[1:] + self.vertices[:1]
+        for (x0, y0), (x1, y1) in zip(self.vertices, ends, strict=True):
+            if y0 == y1:
+                on_row = y == y0
+                boundary[on_row] |= (min(x0, x1) <= x) & (x <= max(x0, x1))
+                continue
+            top, bottom = sorted((y0, y1))
+            span = slice(y.searchsorted(top), y.searchsorted(bottom, side="right"))
+            scan_y = y[span]
+            crossing = x0 + (scan_y - y0) * (x1 - x0) / (y1 - y0)
+            # Count only one end of each edge in the parity test at a vertex.
+            inside[span] ^= (scan_y < bottom)[:, None] & (x < crossing[:, None])
+            boundary[span] |= np.isclose(x, crossing[:, None], atol=1e-9, rtol=0)
+        return inside | boundary
+
+
+@dataclass(frozen=True, slots=True)
 class Region:
     """Selection criteria and pixel count for a committed region."""
 
-    seed: Pixel
-    bounds: Bounds
+    seed: Pixel | None
+    bounds: Bounds | None
     count: int
+    excluded: bool = False
+    polygon: Polygon | None = None
 
 
 @dataclass(slots=True)
 class Draft:
     """Pending preview for a fresh selection or a committed region edit."""
 
-    seed: Pixel
-    bounds: Bounds
+    seed: Pixel | None
+    bounds: Bounds | None
     mask: NDArray[np.bool_]
     region_id: int = 0
     roi: ROI | None = None
     sample_counts: HistogramCounts | None = None
+    polygon: Polygon | None = None
 
 
 def greyscale(rgb: NDArray[np.uint8]) -> NDArray[np.uint8]:
@@ -118,7 +151,10 @@ class Measurement:
 
     @property
     def pixel_count(self) -> int:
-        return sum(region.count for region in self.regions.values())
+        """Count accepted pixels that contribute to the measured area."""
+        return sum(
+            region.count for region in self.regions.values() if not region.excluded
+        )
 
     def values_at(self, seed: Pixel) -> tuple[int, ...]:
         x, y = seed
@@ -133,7 +169,11 @@ class Measurement:
         if region_id:
             region = self.regions[region_id]
             self.draft = Draft(
-                region.seed, region.bounds, self.owners == region_id, region_id
+                region.seed,
+                region.bounds,
+                self.owners == region_id,
+                region_id,
+                polygon=region.polygon,
             )
         else:
             red, green, blue, _ = self.values_at(seed)
@@ -183,10 +223,40 @@ class Measurement:
         self.update_bounds(bounds)
         return self.draft
 
+    def select_polygon(self, polygon: Polygon) -> Draft | None:
+        """Preview the unclaimed pixels inside the outline."""
+        if len(polygon.vertices) < 3:
+            return None
+        vertices = np.asarray(polygon.vertices, dtype=float)
+        if (
+            not np.isfinite(vertices).all()
+            or np.linalg.matrix_rank(vertices - vertices[0]) < 2
+        ):
+            return None
+        height, width = self.owners.shape
+        min_x, min_y = vertices.min(axis=0)
+        max_x, max_y = vertices.max(axis=0)
+        left, right = max(0, floor(min_x)), min(width, ceil(max_x))
+        top, bottom = max(0, floor(min_y)), min(height, ceil(max_y))
+        if left >= right or top >= bottom:
+            return None
+        rows, columns = slice(top, bottom), slice(left, right)
+        inside = polygon.pixel_mask(rows, columns) & (self.owners[rows, columns] == 0)
+        if not inside.any():
+            return None
+        mask = np.zeros_like(self.owners, dtype=bool)
+        mask[rows, columns] = inside
+        self.draft = Draft(None, None, mask, polygon=polygon)
+        return self.draft
+
     def update_bounds(self, bounds: Bounds) -> None:
         """Preview the four-connected seed component within all channel ranges."""
         draft = self.draft
-        if draft is None or (draft.mask.size and bounds == draft.bounds):
+        if (
+            draft is None
+            or draft.seed is None
+            or (draft.mask.size and bounds == draft.bounds)
+        ):
             return
         draft.bounds = bounds
         eligible = self._available_pixels(draft.region_id)
@@ -203,7 +273,7 @@ class Measurement:
     def morph_preview(self, *, dilate: bool) -> None:
         """Grow or shrink the draft by one four-connected pixel."""
         draft = self.draft
-        if draft is None or not draft.mask.any():
+        if draft is None or draft.seed is None or not draft.mask.any():
             return
         available = self._available_pixels(draft.region_id)
         if dilate:
@@ -219,7 +289,7 @@ class Measurement:
             available |= self.owners == region_id
         return available
 
-    def accept(self) -> bool:
+    def accept(self, *, excluded: bool = False) -> bool:
         """Commit a nonempty preview and update the ownership map."""
         draft = self.draft
         if draft is None:
@@ -233,7 +303,9 @@ class Measurement:
         else:
             self._next_id += 1
         self.owners[draft.mask] = region_id
-        self.regions[region_id] = Region(draft.seed, draft.bounds, count)
+        self.regions[region_id] = Region(
+            draft.seed, draft.bounds, count, excluded=excluded, polygon=draft.polygon
+        )
         self.draft = None
         return True
 

@@ -2,12 +2,13 @@
 
 import math
 from types import SimpleNamespace
+from typing import Literal
 
 import numpy as np
 import pyqtgraph as pg
 from numpy.typing import NDArray
 from PyQt6.QtCore import QEvent, QLineF, QPointF, QRectF, Qt, pyqtSignal
-from PyQt6.QtGui import QMouseEvent, QPainterPath
+from PyQt6.QtGui import QMouseEvent, QPainterPath, QPolygonF
 from PyQt6.QtWidgets import (
     QGraphicsLineItem,
     QGraphicsPathItem,
@@ -16,7 +17,18 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .measurement import ROI, Bounds, HistogramCounts, Measurement, Pixel, ROIShape
+from .measurement import (
+    ROI,
+    Bounds,
+    HistogramCounts,
+    ImagePoint,
+    Measurement,
+    Pixel,
+    Polygon,
+    ROIShape,
+)
+
+type SelectionTool = ROIShape | Literal["polygon"]
 
 
 class ImageView(pg.GraphicsLayoutWidget):
@@ -24,6 +36,8 @@ class ImageView(pg.GraphicsLayoutWidget):
 
     pixel_clicked = pyqtSignal(int, int)
     roi_selected = pyqtSignal(object)
+    polygon_selected = pyqtSignal(object)
+    polygon_drawing_changed = pyqtSignal()
     calibration_anchor_set = pyqtSignal()
     calibration_line_measured = pyqtSignal(float)
 
@@ -37,9 +51,11 @@ class ImageView(pg.GraphicsLayoutWidget):
         self._roi_outline.setPen(
             pg.mkPen("#65dcff", width=2, style=Qt.PenStyle.DashLine, cosmetic=True)
         )
-        self._roi_shape: ROIShape | None = None
+        self._tool: SelectionTool | None = None
         self._roi_start: Pixel | None = None
-        self._draft_roi: ROI | None = None
+        self._draft_roi: ROI | Polygon | None = None
+        self._polygon_vertices: list[ImagePoint] = []
+        self._polygon_start_marker = pg.ScatterPlotItem(size=8, brush="#65dcff")
         self._calibrating = False
         self._calibration_start: QPointF | None = None
         self._calibration_line = QGraphicsLineItem()
@@ -52,6 +68,7 @@ class ImageView(pg.GraphicsLayoutWidget):
         self._view.addItem(self._image)
         self._view.addItem(self._overlay)
         self._view.addItem(self._roi_outline, ignoreBounds=True)
+        self._view.addItem(self._polygon_start_marker, ignoreBounds=True)
         self._view.addItem(self._seed, ignoreBounds=True)
         self._view.addItem(self._calibration_line, ignoreBounds=True)
         self.scene().sigMouseClicked.connect(self._on_click)
@@ -70,6 +87,7 @@ class ImageView(pg.GraphicsLayoutWidget):
 
     def clear_image(self) -> None:
         self._roi_start = None
+        self.cancel_polygon()
         self.end_calibration()
         self._image.clear()
         self.show_regions(None)
@@ -89,30 +107,35 @@ class ImageView(pg.GraphicsLayoutWidget):
     def show_regions(self, measurement: Measurement | None) -> None:
         self._seed.clear()
         draft = measurement.draft if measurement is not None else None
-        self._draft_roi = draft.roi if draft is not None else None
-        if self._roi_start is None:
+        self._draft_roi = (draft.polygon or draft.roi) if draft is not None else None
+        if self._roi_start is None and not self.drawing_polygon:
             self._draw_roi(self._draft_roi)
         if measurement is None or not (measurement.regions or measurement.draft):
             self._overlay.clear()
             return
 
-        accepted = measurement.owners != 0
-        overlay = np.zeros((*accepted.shape, 4), dtype=np.uint8)
-        if draft is not None and draft.region_id:
-            accepted &= measurement.owners != draft.region_id
-        overlay[accepted] = (33, 219, 169, 115)
+        editing_id = draft.region_id if draft is not None else 0
+        colours = np.zeros((max(measurement.regions, default=0) + 1, 4), dtype=np.uint8)
+        for region_id, region in measurement.regions.items():
+            if region_id != editing_id:
+                colours[region_id] = (
+                    (180, 128, 245, 145) if region.excluded else (33, 219, 169, 115)
+                )
+        overlay = colours[measurement.owners]
         if draft is not None:
             overlay[draft.mask] = (255, 184, 60, 155)
-            x, y = draft.seed
-            self._seed.setData([x + 0.5], [y + 0.5])
+            if draft.seed is not None:
+                x, y = draft.seed
+                self._seed.setData([x + 0.5], [y + 0.5])
         self._overlay.setImage(overlay, autoLevels=False, levels=None)
 
-    def set_roi_shape(self, shape: ROIShape | None) -> None:
-        """Choose the ROI tool, with None selecting the point tool."""
-        if shape == self._roi_shape:
+    def set_selection_tool(self, tool: SelectionTool | None) -> None:
+        """Choose a selection tool, with None selecting the point tool."""
+        if tool == self._tool:
             return
-        self._roi_shape = shape
+        self._tool = tool
         self._roi_start = None
+        self.cancel_polygon()
         self._draw_roi(self._draft_roi)
         self._update_tool_cursor()
 
@@ -126,6 +149,7 @@ class ImageView(pg.GraphicsLayoutWidget):
         self._calibration_start = None
         self._calibration_line.hide()
         self._roi_start = None
+        self.cancel_polygon()
         self._draw_roi(self._draft_roi)
         self._update_tool_cursor()
 
@@ -136,7 +160,7 @@ class ImageView(pg.GraphicsLayoutWidget):
         self._update_tool_cursor()
 
     def _update_tool_cursor(self) -> None:
-        if self._calibrating or self._roi_shape is not None:
+        if self._calibrating or self._tool is not None:
             self.viewport().setCursor(Qt.CursorShape.CrossCursor)
         else:
             self.viewport().unsetCursor()
@@ -144,7 +168,7 @@ class ImageView(pg.GraphicsLayoutWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:
         if (
             not self._calibrating
-            and self._roi_shape is not None
+            and self._tool in ("rectangle", "ellipse")
             and event.button() == Qt.MouseButton.LeftButton
         ):
             scene_pos = self.mapToScene(event.position().toPoint())
@@ -166,6 +190,9 @@ class ImageView(pg.GraphicsLayoutWidget):
             self._draw_roi(self._roi_at(event))
             event.accept()
             return
+        if self.drawing_polygon:
+            scene_pos = self.mapToScene(event.position().toPoint())
+            self._draw_polygon_preview(scene_pos)
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -182,14 +209,22 @@ class ImageView(pg.GraphicsLayoutWidget):
     def _roi_at(self, event: QMouseEvent) -> ROI | None:
         scene_pos = self.mapToScene(event.position().toPoint())
         last = self._pixel_at(scene_pos, clamp=True)
-        first, shape = self._roi_start, self._roi_shape
-        if first is None or last is None or shape is None or first == last:
+        first, shape = self._roi_start, self._tool
+        if (
+            first is None
+            or last is None
+            or first == last
+            or shape not in ("rectangle", "ellipse")
+        ):
             return None
         return ROI.between(shape, first, last)
 
-    def _draw_roi(self, roi: ROI | None) -> None:
+    def _draw_roi(self, roi: ROI | Polygon | None) -> None:
         path = QPainterPath()
-        if roi is not None:
+        if isinstance(roi, Polygon):
+            path.addPolygon(QPolygonF([QPointF(*vertex) for vertex in roi.vertices]))
+            path.closeSubpath()
+        elif roi is not None:
             rect = QRectF(roi.left, roi.top, roi.right - roi.left, roi.bottom - roi.top)
             if roi.shape == "ellipse":
                 path.addEllipse(rect)
@@ -220,8 +255,65 @@ class ImageView(pg.GraphicsLayoutWidget):
             return
         if self._calibrating:
             self._click_calibration_point(self._image.mapFromScene(scene_pos))
-        elif self._roi_shape is None:
+        elif self._tool == "polygon":
+            self._click_polygon(scene_pos)
+        elif self._tool is None:
             self.pixel_clicked.emit(*pixel)
+
+    @property
+    def drawing_polygon(self) -> bool:
+        return bool(self._polygon_vertices)
+
+    @property
+    def can_close_polygon(self) -> bool:
+        return len(self._polygon_vertices) >= 3
+
+    def _near_polygon_start(self, scene_pos: QPointF) -> bool:
+        if not self.can_close_polygon:
+            return False
+        start = self._image.mapToScene(QPointF(*self._polygon_vertices[0]))
+        transform = self.viewportTransform()
+        return QLineF(transform.map(start), transform.map(scene_pos)).length() <= 8
+
+    def _click_polygon(self, scene_pos: QPointF) -> None:
+        if self._near_polygon_start(scene_pos):
+            self.close_polygon()
+            return
+        point = self._image.mapFromScene(scene_pos)
+        vertex = (point.x(), point.y())
+        if self.drawing_polygon and self._polygon_vertices[-1] == vertex:
+            return
+        if not self.drawing_polygon:
+            self._polygon_start_marker.setData([vertex[0]], [vertex[1]])
+        self._polygon_vertices.append(vertex)
+        self._draw_polygon_preview()
+        self.polygon_drawing_changed.emit()
+
+    def _draw_polygon_preview(self, cursor: QPointF | None = None) -> None:
+        points = QPolygonF([QPointF(*vertex) for vertex in self._polygon_vertices])
+        if cursor is not None and self._pixel_at(cursor) is not None:
+            end = (
+                points[0]
+                if self._near_polygon_start(cursor)
+                else self._image.mapFromScene(cursor)
+            )
+            points.append(end)
+        path = QPainterPath()
+        path.addPolygon(points)
+        self._roi_outline.setPath(path)
+
+    def close_polygon(self) -> None:
+        if self.can_close_polygon:
+            polygon = Polygon(tuple(self._polygon_vertices))
+            self.cancel_polygon()
+            self.polygon_selected.emit(polygon)
+
+    def cancel_polygon(self) -> None:
+        if self.drawing_polygon:
+            self._polygon_vertices.clear()
+            self._polygon_start_marker.clear()
+            self._draw_roi(self._draft_roi)
+            self.polygon_drawing_changed.emit()
 
     def _click_calibration_point(self, point: QPointF) -> None:
         if self._calibration_start is None:

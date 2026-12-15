@@ -146,9 +146,10 @@ class LinearCalibrationDialog(QDialog):
         self._pixel_length = pixel_length
         self._scale_range = scale_range
         self.length = QDoubleSpinBox()
-        self.length.setDecimals(6)
+        self.length.setDecimals(10)
         self.length.setRange(0, pixel_length / scale_range[0])
-        self.length.setSuffix(" µm")
+        self.length.setSingleStep(0.1)
+        self.length.setSuffix(" cm")
         self.length.setSpecialValueText("Enter length")
         self._scale_label = QLabel()
         self._scale_label.setWordWrap(True)
@@ -169,17 +170,17 @@ class LinearCalibrationDialog(QDialog):
         self._update_scale()
 
     @property
-    def pixels_per_micron(self) -> float:
+    def pixels_per_centimetre(self) -> float:
         length = self.length.value()
         return self._pixel_length / length if length else 0
 
     def _update_scale(self) -> None:
-        scale = self.pixels_per_micron
+        scale = self.pixels_per_centimetre
         low, high = self._scale_range
         valid = low <= scale <= high
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(valid)
         if valid:
-            self._scale_label.setText(f"{scale:,.6g} px/µm")
+            self._scale_label.setText(f"{scale:,.6g} px/cm")
         elif scale:
             self._scale_label.setText("Use a length within the scale widget’s range.")
         else:
@@ -194,13 +195,13 @@ class ControlsPanel(QWidget):
         self.brightness = self._slider("Brightness")
         self.contrast = self._slider("Contrast")
         self.scale = QDoubleSpinBox()
-        self.scale.setAccessibleName("Scale in pixels per micrometre")
-        self.scale.setDecimals(6)
-        self.scale.setRange(0, 1_000_000)
-        self.scale.setSingleStep(0.1)
+        self.scale.setAccessibleName("Scale in pixels per centimetre")
+        self.scale.setDecimals(2)
+        self.scale.setRange(0, 10_000_000_000)
+        self.scale.setSingleStep(1)
         self.scale.setSpecialValueText("Uncalibrated")
         self.scale.setKeyboardTracking(False)
-        self.scale.setSuffix(" px/µm")
+        self.scale.setSuffix(" px/cm")
         self.pixels = QLabel("0 px")
         self.area = QLabel("Set a scale to calculate area")
         self.area.setWordWrap(True)
@@ -209,6 +210,7 @@ class ControlsPanel(QWidget):
         self.selection_tool.addItem("Point")
         self.selection_tool.addItem("Rectangle ROI", "rectangle")
         self.selection_tool.addItem("Ellipse ROI", "ellipse")
+        self.selection_tool.addItem("Polygon", "polygon")
         self.preview = QLabel("Select a film pixel to begin.")
         self.preview.setWordWrap(True)
         self.dilate = QToolButton()
@@ -218,10 +220,11 @@ class ControlsPanel(QWidget):
         morphology.addWidget(self.erode)
         morphology.addStretch()
         self.accept = QToolButton()
+        self.exclude = QToolButton()
         self.remove = QToolButton()
         self.cancel = QToolButton()
         buttons = QHBoxLayout()
-        for button in (self.accept, self.remove, self.cancel):
+        for button in (self.accept, self.exclude, self.remove, self.cancel):
             buttons.addWidget(button)
         buttons.addStretch()
 

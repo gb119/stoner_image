@@ -34,37 +34,42 @@ display adjustments for that image.
    start the live feed, and click **Capture frame**. **File → Save image as PNG**
    saves the frozen image for later use.
 2. Choose **Calibrate → From Linear Feature**, click both ends of a feature of
-   known length, and enter that length in micrometres. The result fills **Scale**
+   known length, and enter that length in centimetres. The result fills **Scale**
    and updates the accepted area. You can also enter **Scale** directly in
-   pixels per micrometre. A 50 µm feature spanning 250 image pixels gives
-   5 px/µm. Use a feature measured at the current magnification and image size.
+   pixels per centimetre. A 0.5 cm feature spanning 250 image pixels gives
+   500 px/cm. Use a feature measured at the current magnification and image size.
 3. Under **Selection → Tool**, choose **Point** and click a representative film
    pixel, or choose **Rectangle ROI** or **Ellipse ROI** and drag over a patch of
    film. The ROI histograms show the unselected pixels in the sample. The initial
    bands trim 5% from each tail of each channel, rounded down to whole pixels.
    The seed is the matching sample pixel nearest the ROI's geometric centre of
-   mass.
+   mass. For a manual outline, choose **Polygon** and click its vertices.
+   Return to the first vertex or press **C** to close the outline and preview the
+   available pixels inside it. Press **Esc** to cancel an open outline.
 4. The white lines mark the seed's intensities in the red, green, blue, and
    greyscale histograms. Drag either edge of a shaded range to change its limits.
    The cursor shows whether the drag moves the whole band or resizes one edge.
    The amber overlay previews pixels satisfying all four ranges and connected to
    the seed through shared pixel edges, including matches beyond the ROI.
-5. Press **Enter** to accept the preview. Accepted regions appear in teal. Click
-   or draw elsewhere to add another region. Pixels in accepted regions are
-   excluded from new matches, including from the paths used to connect pixels
-   to the seed.
-6. Use **Point** to click an accepted region and edit its original seed's ranges.
-   Press **Enter** to commit the edit, **Esc** to cancel it, or **Delete** to remove
-   the region.
+   Polygon previews use the outline alone, independently of colour and
+   connectivity.
+5. Press **Enter** to accept the preview in teal and count it towards the area.
+   Press **Shift+Enter** (or choose **Selection → Exclude**) to accept it in
+   purple and omit its pixels from the area. Click or draw elsewhere to add
+   another region. Both kinds of accepted region block pixels and paths from
+   being reused in a new match.
+6. Use **Point** to reopen an accepted region. For colour-based regions you can
+   edit the original seed's ranges. Press **Enter** to include the region or
+   **Shift+Enter** to exclude it. Press **Esc** to cancel or **Delete** to remove it.
 
-Before accepting, press `+` to dilate or `-` to erode the preview by one pixel
-along shared edges. To close small holes, apply as many dilations as needed,
+Before accepting a colour-matched preview, press `+` to dilate or `-` to erode it
+by one pixel along shared edges. To close small holes, apply as many dilations as needed,
 then apply the same number of erosions to bring the outside edge back in. This
 can also smooth narrow concavities. Changing a histogram range recomputes the
 preview from the seed and the new ranges.
 
-**Accepted area** sums all committed pixels and divides by the square of the
-scale to report µm². Brightness and contrast affect the display. Selection and
+**Accepted area** sums the included pixels and divides by the square of the
+scale to report cm². Brightness and contrast affect the display. Selection and
 histograms use the original 8-bit RGB data and its derived greyscale values.
 Images decoded by Qt at a higher bit depth are converted to 8-bit RGB. PNG
 exports contain the image pixels. Selection and calibration are session state.

@@ -76,7 +76,7 @@ def test_open_from_tree_and_edit_with_histogram_and_keyboard(qtbot, tmp_path, wi
         tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.visualRect(index).center()
     )
     qtbot.waitUntil(lambda: window.measurement is not None)
-    window.controls.scale.setValue(2)
+    window.controls.scale.setValue(20_000)
 
     click_pixel(qtbot, window, 0, 0)
     qtbot.waitUntil(window.accept_action.isEnabled)
@@ -88,7 +88,7 @@ def test_open_from_tree_and_edit_with_histogram_and_keyboard(qtbot, tmp_path, wi
     qtbot.waitUntil(lambda: "5 px in preview" in window.controls.preview.text())
     qtbot.keyClick(window.image, Qt.Key.Key_Return)
     assert window.controls.pixels.text() == "5 px"
-    assert window.controls.area.text() == "1.25 µm²"
+    assert window.controls.area.text() == "1.25e-08 cm²"
 
     click_pixel(qtbot, window, 4, 0)
     assert window.measurement.draft.seed == (0, 0)
@@ -101,6 +101,45 @@ def test_open_from_tree_and_edit_with_histogram_and_keyboard(qtbot, tmp_path, wi
     click_pixel(qtbot, window, 4, 0)
     qtbot.keyClick(window.image, Qt.Key.Key_Delete)
     assert window.controls.pixels.text() == "0 px"
+
+
+@pytest.mark.parametrize("keypad", [False, True])
+def test_accept_exclusion_shows_distinct_overlay_and_can_be_reclassified(
+    qtbot, window, keypad
+):
+    rgb = np.full((3, 6, 3), 140, dtype=np.uint8)
+    rgb[:, :2] = 70
+    rgb[:, 2:4] = 110
+    window._set_still(rgb, "Film")
+    window.controls.scale.setValue(100)
+    click_pixel(qtbot, window, 2, 1)
+    assert window.exclude_action.isEnabled()
+    key = Qt.Key.Key_Enter if keypad else Qt.Key.Key_Return
+    modifiers = Qt.KeyboardModifier.ShiftModifier
+    if keypad:
+        modifiers |= Qt.KeyboardModifier.KeypadModifier
+    qtbot.keyClick(window.image, key, modifiers)
+
+    assert window.measurement.draft is None
+    assert window.controls.pixels.text() == "0 px"
+    assert window.controls.area.text() == "0 cm²"
+    excluded_colour = window.image._overlay.image[1, 2].copy()
+    assert excluded_colour[3] > 0
+
+    click_pixel(qtbot, window, 0, 1)
+    qtbot.keyClick(window.image, Qt.Key.Key_Return)
+    assert window.controls.pixels.text() == "6 px"
+    assert window.controls.area.text() == "0.0006 cm²"
+    included_colour = window.image._overlay.image[1, 0].copy()
+    assert not np.array_equal(included_colour, excluded_colour)
+    np.testing.assert_array_equal(window.image._overlay.image[1, 2], excluded_colour)
+
+    click_pixel(qtbot, window, 2, 1)
+    assert "6 px in preview" in window.controls.preview.text()
+    qtbot.keyClick(window.image, Qt.Key.Key_Return)
+    assert window.controls.pixels.text() == "12 px"
+    assert window.controls.area.text() == "0.0012 cm²"
+    np.testing.assert_array_equal(window.image._overlay.image[1, 2], included_colour)
 
 
 def test_capture_freezes_preview_and_releases_camera(qtbot, window):
@@ -126,7 +165,11 @@ def test_capture_freezes_preview_and_releases_camera(qtbot, window):
     assert window.controls.pixels.text() == "15 px"
 
 
-def test_calibrate_from_diagonal_feature_updates_scale_and_accepted_area(qtbot, window):
+@pytest.mark.parametrize("length_text", ["0.5", "1.0", "0.0000025"])
+def test_calibrate_from_diagonal_feature_updates_scale_and_accepted_area(
+    qtbot, window, length_text
+):
+    known_length = float(length_text)
     rgb = np.full((12, 16, 3), 20, dtype=np.uint8)
     rgb[8:10, 8:10] = 100
     window._set_still(rgb, "Film")
@@ -138,6 +181,7 @@ def test_calibrate_from_diagonal_feature_updates_scale_and_accepted_area(qtbot, 
     tools = window.controls.selection_tool
     tools.setCurrentIndex(tools.findData("ellipse"))
     window.calibrate_action.trigger()
+    qtbot.mouseMove(window.image.viewport(), pos=pixel_position(window, 1, 1))
     click_pixel(qtbot, window, 1, 1)
     assert QApplication.activeModalWidget() is None
     window.image._view.setRange(xRange=(0, 15), yRange=(0, 10), padding=0)
@@ -152,17 +196,23 @@ def test_calibrate_from_diagonal_feature_updates_scale_and_accepted_area(qtbot, 
         lambda: isinstance(QApplication.activeModalWidget(), LinearCalibrationDialog)
     )
     dialog = QApplication.activeModalWidget()
+    assert dialog.length.suffix() == " cm"
     ok = dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
     assert not ok.isEnabled()
-    dialog.length.setValue(0.000001)
+    dialog.length.setValue(0.0000000001)
     assert not ok.isEnabled()
-    dialog.length.setValue(2.5)
+    entry = dialog.length.lineEdit()
+    digits = length_text.replace(".", dialog.length.locale().decimalPoint())
+    qtbot.keyClick(entry, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    qtbot.keyClicks(entry, digits)
+    assert dialog.length.value() == pytest.approx(known_length)
     assert ok.isEnabled()
     qtbot.mouseClick(ok, Qt.MouseButton.LeftButton)
 
     scale = window.controls.scale.value()
-    assert scale == pytest.approx(5.2, abs=0.016)
-    assert window.controls.area.text() == f"{4 / scale**2:,.6g} µm²"
+    assert window.controls.scale.suffix() == " px/cm"
+    assert scale == pytest.approx(13 / known_length, rel=0.004)
+    assert window.controls.area.text() == f"{4 / scale**2:,.6g} cm²"
     assert window.measurement.draft is None
     assert tools.currentData() == "ellipse"
     assert not line.isVisible()
@@ -227,6 +277,51 @@ def test_drag_roi_sets_histogram_ranges_and_accepts_connected_film(
     assert window.controls.pixels.text() == "81 px"
     assert window.histograms._curves[0].yData.sum() == 121
     assert window.image._roi_outline.path().isEmpty()
+
+
+@pytest.mark.parametrize(("close_with_key", "excluded"), [(True, False), (False, True)])
+def test_closing_polygon_only_previews_pixels_until_accepted(
+    qtbot, window, close_with_key, excluded
+):
+    rgb = np.full((8, 10, 3), 60, dtype=np.uint8)
+    rgb[3, 3] = (20, 200, 140)
+    window._set_still(rgb, "Film")
+    tools = window.controls.selection_tool
+    tools.setCurrentIndex(tools.findData("polygon"))
+    vertices = [(1.5, 1.5), (6.5, 1.5), (6.5, 4.5), (1.5, 4.5)]
+    for vertex in vertices:
+        click_pixel(qtbot, window, *vertex)
+
+    qtbot.keyClick(window.image, Qt.Key.Key_Return)
+    assert window.image.drawing_polygon
+    assert window.measurement.draft is None
+    if close_with_key:
+        qtbot.keyClick(window.image, Qt.Key.Key_C)
+    else:
+        click_pixel(qtbot, window, *vertices[0])
+
+    assert not window.image.drawing_polygon
+    assert not window.measurement.regions
+    expected = np.zeros(rgb.shape[:2], dtype=bool)
+    expected[2:5, 2:7] = True
+    np.testing.assert_array_equal(window.measurement.draft.mask, expected)
+    assert window.controls.pixels.text() == "0 px"
+    assert window.accept_action.isEnabled()
+    assert window.exclude_action.isEnabled()
+    assert not window.dilate_action.isEnabled()
+    assert not window.erode_action.isEnabled()
+    assert not window.histograms._ranges[0].isVisible()
+
+    modifiers = (
+        Qt.KeyboardModifier.ShiftModifier
+        if excluded
+        else Qt.KeyboardModifier.NoModifier
+    )
+    qtbot.keyClick(window.image, Qt.Key.Key_Return, modifiers)
+    assert window.measurement.draft is None
+    assert window.measurement.regions[1].excluded is excluded
+    np.testing.assert_array_equal(window.measurement.owners != 0, expected)
+    assert window.controls.pixels.text() == ("0 px" if excluded else "15 px")
 
 
 def test_histogram_cursor_distinguishes_moving_and_resizing_a_band(qtbot, window):

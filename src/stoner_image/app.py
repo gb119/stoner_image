@@ -26,9 +26,11 @@ from PyQt6.QtWidgets import (
 
 from .appearance import THEME_MODES, PreferencesDialog, application_palette
 from .imaging import CameraFeed, image_to_rgb, rgb_to_image
-from .measurement import ROI, Measurement, channel_histograms, greyscale
+from .measurement import ROI, Measurement, Polygon, channel_histograms, greyscale
 from .panels import ControlsPanel, LinearCalibrationDialog, SourcePanel
 from .viewer import ChannelHistograms, ImageView
+
+MICROMETRES_PER_CENTIMETRE = 10_000
 
 
 class MainWindow(QMainWindow):
@@ -129,6 +131,9 @@ class MainWindow(QMainWindow):
             "From &Linear Feature…", self._begin_calibration
         )
         selection = self.menuBar().addMenu("&Selection")
+        self.close_polygon_action = selection.addAction(
+            "Close &Polygon", QKeySequence("C"), self.image.close_polygon
+        )
         self.dilate_action = selection.addAction(
             "Di&late", QKeySequence("+"), lambda: self._morph_preview(dilate=True)
         )
@@ -152,6 +157,12 @@ class MainWindow(QMainWindow):
         self.accept_action = QAction("&Accept", self)
         self.accept_action.setShortcuts([QKeySequence("Return"), QKeySequence("Enter")])
         self.accept_action.triggered.connect(self._accept)
+        self.exclude_action = QAction("E&xclude", self)
+        self.exclude_action.setShortcuts(
+            [QKeySequence("Shift+Return"), QKeySequence("Shift+Enter")]
+        )
+        self.exclude_action.setStatusTip("Accept the preview as a purple exclusion.")
+        self.exclude_action.triggered.connect(lambda: self._accept(excluded=True))
         self.remove_action = selection.addAction(
             "&Delete", QKeySequence("Delete"), self._remove
         )
@@ -159,9 +170,11 @@ class MainWindow(QMainWindow):
             "&Cancel", QKeySequence("Escape"), self._cancel
         )
         selection.insertAction(self.remove_action, self.accept_action)
+        selection.insertAction(self.remove_action, self.exclude_action)
         self.controls.dilate.setDefaultAction(self.dilate_action)
         self.controls.erode.setDefaultAction(self.erode_action)
         self.controls.accept.setDefaultAction(self.accept_action)
+        self.controls.exclude.setDefaultAction(self.exclude_action)
         self.controls.remove.setDefaultAction(self.remove_action)
         self.controls.cancel.setDefaultAction(self.cancel_action)
 
@@ -212,6 +225,8 @@ class MainWindow(QMainWindow):
         self.camera.failed.connect(self._camera_failed)
         self.image.pixel_clicked.connect(self._select_pixel)
         self.image.roi_selected.connect(self._select_roi)
+        self.image.polygon_selected.connect(self._select_polygon)
+        self.image.polygon_drawing_changed.connect(self._sync_preview)
         self.image.calibration_anchor_set.connect(self._prompt_calibration_endpoint)
         self.image.calibration_line_measured.connect(self._enter_calibration_length)
         self.controls.selection_tool.currentIndexChanged.connect(
@@ -404,9 +419,9 @@ class MainWindow(QMainWindow):
                 return
             self._end_calibration()
             if result == QDialog.DialogCode.Accepted:
-                scale.setValue(dialog.pixels_per_micron)
+                scale.setValue(dialog.pixels_per_centimetre)
                 self.statusBar().showMessage(
-                    f"Scale set to {scale.value():,.6g} px/µm.", 5000
+                    f"Scale set to {scale.value():,.6g} px/cm.", 5000
                 )
 
         dialog.finished.connect(finish)
@@ -433,6 +448,16 @@ class MainWindow(QMainWindow):
             self._preview_timer.stop()
             self._refresh_selection()
 
+    def _select_polygon(self, polygon: Polygon) -> None:
+        if model := self.measurement:
+            if model.select_polygon(polygon) is None:
+                self.statusBar().showMessage(
+                    "The polygon encloses no available pixels.", 5000
+                )
+                return
+            self._preview_timer.stop()
+            self._refresh_selection()
+
     def _queue_preview(self) -> None:
         if not self._preview_timer.isActive():
             self._preview_timer.start()
@@ -446,7 +471,7 @@ class MainWindow(QMainWindow):
         model = self.measurement
         draft = model.draft if model is not None else None
         self.histograms.show_sample(draft.sample_counts if draft is not None else None)
-        if draft is not None:
+        if draft is not None and draft.seed is not None and draft.bounds is not None:
             self.histograms.show_selection(draft.bounds, model.values_at(draft.seed))
         else:
             self.histograms.clear_selection()
@@ -455,7 +480,7 @@ class MainWindow(QMainWindow):
 
     def _update_selection_tool(self) -> None:
         enabled = self.measurement is not None
-        self.image.set_roi_shape(
+        self.image.set_selection_tool(
             self.controls.selection_tool.currentData() if enabled else None
         )
         self._sync_preview()
@@ -465,24 +490,40 @@ class MainWindow(QMainWindow):
         draft = model.draft if model is not None else None
         count = int(np.count_nonzero(draft.mask)) if draft is not None else 0
         drawing_line = self.image.calibrating
-        can_modify_preview = bool(count) and not drawing_line
+        drawing_polygon = self.image.drawing_polygon
+        idle = not (drawing_line or drawing_polygon)
+        can_modify_preview = bool(count) and idle
+        can_morph = can_modify_preview and draft is not None and draft.seed is not None
+        self.close_polygon_action.setEnabled(self.image.can_close_polygon)
         self.calibrate_action.setEnabled(model is not None and not drawing_line)
         self.controls.selection_tool.setEnabled(model is not None and not drawing_line)
         self.accept_action.setEnabled(can_modify_preview)
-        self.dilate_action.setEnabled(can_modify_preview)
-        self.erode_action.setEnabled(can_modify_preview)
-        self.remove_action.setEnabled(draft is not None and not drawing_line)
-        self.cancel_action.setEnabled(draft is not None or drawing_line)
+        self.exclude_action.setEnabled(can_modify_preview)
+        self.dilate_action.setEnabled(can_morph)
+        self.erode_action.setEnabled(can_morph)
+        self.remove_action.setEnabled(draft is not None and idle)
+        self.cancel_action.setEnabled(draft is not None or not idle)
         self.copy_overlay_action.setEnabled(
             model is not None and bool(count or model.regions)
         )
-        if draft is not None:
+        if drawing_polygon:
+            self.controls.preview.setText(
+                "Click vertices. Close with C or click the first vertex."
+            )
+        elif draft is not None:
             hint = "Drag the histogram edges to adjust the match."
-            if not count:
+            if draft.polygon is not None:
+                hint = "Press Enter to include or Shift+Enter to exclude."
+            elif not count:
                 hint = "Adjust the histogram ranges or choose a new seed."
             self.controls.preview.setText(f"{count:,} px in preview\n{hint}")
         elif self._live:
             self.controls.preview.setText("Capture a frame to measure.")
+        elif (
+            model is not None
+            and self.controls.selection_tool.currentData() == "polygon"
+        ):
+            self.controls.preview.setText("Click along the outline to draw a polygon.")
         elif (
             model is not None and self.controls.selection_tool.currentData() is not None
         ):
@@ -498,12 +539,18 @@ class MainWindow(QMainWindow):
             model.morph_preview(dilate=dilate)
             self._sync_preview()
 
-    def _accept(self) -> None:
+    def _accept(self, *, excluded: bool = False) -> None:
         if model := self.measurement:
             self._preview_timer.stop()
             model.update_bounds(self.histograms.bounds())
-            if model.accept():
+            if model.accept(excluded=excluded):
                 self._refresh_selection()
+                if excluded:
+                    self.statusBar().showMessage(
+                        "Region excluded from the area total.", 5000
+                    )
+                else:
+                    self.statusBar().clearMessage()
             else:
                 self._sync_preview()
 
@@ -517,6 +564,9 @@ class MainWindow(QMainWindow):
         if self.image.calibrating:
             self._end_calibration()
             return
+        if self.image.drawing_polygon:
+            self.image.cancel_polygon()
+            return
         if model := self.measurement:
             self._preview_timer.stop()
             model.draft = None
@@ -526,10 +576,15 @@ class MainWindow(QMainWindow):
         model = self.measurement
         pixels = model.pixel_count if model is not None else 0
         scale = self.controls.scale.value()
-        area = model.area(scale) if model is not None else None
+        area_um2 = (
+            model.area(scale / MICROMETRES_PER_CENTIMETRE)
+            if model is not None
+            else None
+        )
         self.controls.pixels.setText(f"{pixels:,} px")
         if scale > 0:
-            self.controls.area.setText(f"{area or 0:,.6g} µm²")
+            area_cm2 = (area_um2 or 0) / MICROMETRES_PER_CENTIMETRE**2
+            self.controls.area.setText(f"{area_cm2:,.6g} cm²")
         else:
             self.controls.area.setText("Set a scale to calculate area")
 

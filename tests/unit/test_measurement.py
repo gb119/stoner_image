@@ -1,7 +1,13 @@
 import numpy as np
 import pytest
 
-from stoner_image.measurement import ROI, Measurement, channel_histograms, greyscale
+from stoner_image.measurement import (
+    ROI,
+    Measurement,
+    Polygon,
+    channel_histograms,
+    greyscale,
+)
 
 FULL = ((0, 255),) * 4
 
@@ -56,6 +62,31 @@ def test_edit_and_remove_accepted_areas_without_overlap():
     model.remove()
     assert model.pixel_count == 2
     assert np.count_nonzero(model.owners) == 2
+
+
+def test_excluded_region_stays_owned_and_editable_without_contributing_to_area():
+    intensities = np.array([[90, 90, 30, 90, 90]], dtype=np.uint8)
+    model = Measurement(np.repeat(intensities[..., None], 3, axis=2))
+    model.select((2, 0))
+    assert model.accept(excluded=True)
+    assert model.area(2) == 0
+
+    included = model.select((0, 0))
+    model.update_bounds(FULL)
+    assert included.mask.tolist() == [[True, True, False, False, False]]
+    assert model.accept()
+    assert model.area(2) == 0.5
+
+    excluded = model.select((2, 0))
+    model.update_bounds(FULL)
+    assert excluded.mask.tolist() == [[False, False, True, True, True]]
+    assert model.accept(excluded=True)
+    assert model.area(2) == 0.5
+
+    model.select((4, 0))
+    model.remove()
+    assert model.area(2) == 0.5
+    assert not model.owners[0, 2:].any()
 
 
 def test_roi_trims_colour_outliers_and_seeds_near_the_geometric_centre():
@@ -117,6 +148,48 @@ def test_morphology_preserves_other_regions_and_closes_holes_at_fixed_edges():
     assert not draft.mask[2, 2]
     assert model.accept()
     assert model.pixel_count == 24
+
+
+def test_concave_polygon_is_independent_of_colour_and_connectivity():
+    rgb = np.full((7, 7, 3), 90, dtype=np.uint8)
+    rgb[2, 2] = (200, 20, 60)
+    model = Measurement(rgb)
+    polygon = Polygon(((1, 1), (5, 1), (5, 3), (3, 3), (3, 5), (1, 5)))
+    expected = np.zeros((7, 7), dtype=bool)
+    expected[1:3, 1:5] = True
+    expected[3:5, 1:3] = True
+
+    draft = model.select_polygon(polygon)
+    model.update_bounds(((0, 0),) * 4)
+    model.morph_preview(dilate=True)
+    np.testing.assert_array_equal(draft.mask, expected)
+    assert model.accept(excluded=True)
+    assert model.pixel_count == 0
+
+    reopened = model.select((2, 2))
+    assert reopened.polygon == polygon
+    np.testing.assert_array_equal(reopened.mask, expected)
+    assert model.accept()
+    assert model.pixel_count == 12
+
+
+def test_polygon_is_clipped_to_image_and_preserves_claimed_pixels():
+    rgb = np.full((4, 5, 3), 10, dtype=np.uint8)
+    rgb[1, 1] = 230
+    model = Measurement(rgb)
+    model.select((1, 1))
+    assert model.accept(excluded=True)
+    polygon = Polygon(((-1, -1), (3, -1), (3, 3), (-1, 3)))
+    expected = np.zeros((4, 5), dtype=bool)
+    expected[:3, :3] = True
+    expected[1, 1] = False
+
+    draft = model.select_polygon(polygon)
+    np.testing.assert_array_equal(draft.mask, expected)
+    assert model.select_polygon(Polygon(((0, 0), (1, 1), (2, 2)))) is None
+    assert model.draft is draft
+    assert model.accept()
+    assert model.pixel_count == 8
 
 
 if __name__ == "__main__":
