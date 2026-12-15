@@ -1,0 +1,143 @@
+"""Connected pixel selection and calibrated area in image coordinates."""
+
+from dataclasses import dataclass
+
+import numpy as np
+from numpy.typing import NDArray
+from scipy import ndimage
+
+type Pixel = tuple[int, int]  # x, y
+type Bounds = tuple[tuple[int, int], ...]  # R, G, B, greyscale
+
+
+@dataclass(frozen=True, slots=True)
+class Region:
+    """Selection criteria and pixel count for a committed region."""
+
+    seed: Pixel
+    bounds: Bounds
+    count: int
+
+
+@dataclass(slots=True)
+class Draft:
+    """Pending preview for a fresh selection or a committed region edit."""
+
+    seed: Pixel
+    bounds: Bounds
+    mask: NDArray[np.bool_]
+    region_id: int = 0
+
+
+def greyscale(rgb: NDArray[np.uint8]) -> NDArray[np.uint8]:
+    """Compute rounded BT.601 luma using integer coefficients."""
+    red, green, blue = np.moveaxis(rgb.astype("uint16"), -1, 0)
+    return ((77 * red + 150 * green + 29 * blue + 128) >> 8).astype("uint8")
+
+
+def channel_histograms(
+    rgb: NDArray[np.uint8], grey: NDArray[np.uint8]
+) -> tuple[NDArray[np.intp], ...]:
+    """Count pixels at each of the 256 intensities in each channel."""
+    channels = (*np.moveaxis(rgb, -1, 0), grey)
+    return tuple(np.bincount(channel.ravel(), minlength=256) for channel in channels)
+
+
+class Measurement:
+    """Track disjoint accepted regions and one editable preview."""
+
+    def __init__(self, rgb: NDArray[np.uint8]) -> None:
+        if rgb.ndim != 3 or rgb.shape[2] != 3 or rgb.dtype != np.uint8 or not rgb.size:
+            raise ValueError("Expected a nonempty 8-bit RGB image.")
+        self.rgb = rgb
+        self.grey = greyscale(rgb)
+        self.owners = np.zeros(rgb.shape[:2], dtype=np.int32)
+        self.regions: dict[int, Region] = {}
+        self.draft: Draft | None = None
+        self._next_id = 1
+
+    @property
+    def pixel_count(self) -> int:
+        return sum(region.count for region in self.regions.values())
+
+    def values_at(self, seed: Pixel) -> tuple[int, ...]:
+        x, y = seed
+        return (*map(int, self.rgb[y, x]), int(self.grey[y, x]))
+
+    def select(self, seed: Pixel) -> Draft:
+        """Start a new selection or restore the criteria for a clicked region."""
+        x, y = seed
+        if not (0 <= x < self.rgb.shape[1] and 0 <= y < self.rgb.shape[0]):
+            raise ValueError("Seed is outside the image.")
+        region_id = int(self.owners[y, x])
+        if region_id:
+            region = self.regions[region_id]
+            self.draft = Draft(
+                region.seed, region.bounds, self.owners == region_id, region_id
+            )
+        else:
+            red, green, blue, _ = self.values_at(seed)
+            bounds = tuple(
+                (max(0, value - 12), min(255, value + 12))
+                for value in (red, green, blue)
+            ) + ((0, 255),)
+            self.draft = Draft(seed, bounds, np.empty((0, 0), dtype=bool))
+            self.update_bounds(bounds)
+        return self.draft
+
+    def update_bounds(self, bounds: Bounds) -> None:
+        """Preview the four-connected seed component within all channel ranges."""
+        draft = self.draft
+        if draft is None or (draft.mask.size and bounds == draft.bounds):
+            return
+        draft.bounds = bounds
+        eligible = self.owners == 0
+        if draft.region_id:
+            eligible |= self.owners == draft.region_id
+        for channel, (lower, upper) in zip(
+            (*np.moveaxis(self.rgb, -1, 0), self.grey), bounds, strict=True
+        ):
+            if lower > 0:
+                eligible &= channel >= lower
+            if upper < 255:
+                eligible &= channel <= upper
+
+        x, y = draft.seed
+        seed = np.zeros_like(eligible)
+        if eligible[y, x]:
+            seed[y, x] = True
+            draft.mask = ndimage.binary_propagation(seed, mask=eligible)
+        else:
+            draft.mask = seed
+
+    def accept(self) -> bool:
+        """Commit a nonempty preview and update the ownership map."""
+        draft = self.draft
+        if draft is None:
+            return False
+        count = int(np.count_nonzero(draft.mask))
+        if not count:
+            return False
+        region_id = draft.region_id or self._next_id
+        if draft.region_id:
+            self.owners[self.owners == region_id] = 0
+        else:
+            self._next_id += 1
+        self.owners[draft.mask] = region_id
+        self.regions[region_id] = Region(draft.seed, draft.bounds, count)
+        self.draft = None
+        return True
+
+    def remove(self) -> None:
+        """Delete the selected region or discard a new preview."""
+        draft = self.draft
+        if draft is not None and draft.region_id:
+            self.owners[self.owners == draft.region_id] = 0
+            del self.regions[draft.region_id]
+        self.draft = None
+
+    def area(self, pixels_per_micron: float) -> float | None:
+        """Return the accepted area in square micrometres when calibrated."""
+        if pixels_per_micron <= 0:
+            return None
+        return self.pixel_count / pixels_per_micron**2

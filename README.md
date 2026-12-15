@@ -1,0 +1,70 @@
+# Stoner Image
+
+Stoner Image measures the projected area of thin films in microscope images. It
+can open saved images or capture a frame from a camera exposed to Windows.
+
+## Install with Miniforge
+
+In a Miniforge Prompt from the project directory, run:
+
+```powershell
+conda env create -f environment.yml
+conda run -n stoner_image python -m pip install -e . --no-deps --no-build-isolation
+conda run -n stoner_image python -m stoner_image
+```
+
+To open an image directly, append its path to the launch command. On Windows the
+application selects the [Qt Windows Media Foundation backend][qt-multimedia]
+when that plugin is present. Windows must expose the microscope as a camera. In
+Windows **Settings → Privacy & security → Camera**, enable camera access for
+desktop apps if access is disabled.
+
+## Measure a film
+
+1. Choose a folder in **Saved images** and select an image, or choose a camera,
+   start the live feed, and click **Capture frame**. **File → Save image as PNG**
+   saves the frozen image for later use.
+2. Enter the calibration in **Scale** in pixels per micrometre. Use the scale
+   for the current magnification and image size. For example, a 50 µm feature
+   spanning 250 image pixels gives a scale of 5 px/µm.
+3. Click a representative film pixel. The white lines mark its intensities in
+   the red, green, blue, and greyscale histograms. Drag either edge of a shaded
+   range to change its limits. The amber overlay previews pixels satisfying all
+   four ranges and connected to the seed through shared pixel edges.
+4. Press **Enter** to accept the preview. Accepted regions appear in teal. Click
+   elsewhere to add a region. Pixels in accepted regions are excluded from new
+   matches, including from the paths used to connect pixels to the seed.
+5. Click an accepted region to edit its original seed's ranges. Press **Enter**
+   to commit the edit, **Esc** to cancel it, or **Delete** to remove the region.
+
+**Accepted area** sums all committed pixels and divides by the square of the
+scale to report µm². Brightness and contrast affect the display. Selection and
+histograms use the original 8-bit RGB data and its derived greyscale values.
+Images decoded by Qt at a higher bit depth are converted to 8-bit RGB. PNG
+exports contain the image pixels. Selection and calibration are session state.
+
+## Develop and package
+
+```powershell
+$env:QT_QPA_PLATFORM = 'offscreen'
+$env:QT_QPA_FONTDIR = 'C:\Windows\Fonts'
+conda run -n stoner_image ruff check
+conda run -n stoner_image ruff format --check
+conda run -n stoner_image python -m pytest --cov --cov-report=xml
+conda run -n stoner_image python -m build --no-isolation
+conda run -n stoner_image python -m twine check dist/*
+conda run -n stoner_image conda build conda-recipe --override-channels -c conda-forge --no-anaconda-upload --package-format 2 --output-folder conda-dist
+```
+
+The Conda recipe builds from the current Git commit. GitHub Actions tests the
+application on Windows and uploads the wheel, source distribution, and Conda
+package as workflow artifacts. Install the generated Conda package with
+`conda install -c conda-forge <path-to-package.conda>` or the wheel with
+`python -m pip install <path-to-package.whl>`.
+
+To enable [Codacy coverage reporting][codacy], add the GitHub repository to Codacy
+and store its project token as the GitHub Actions secret `CODACY_PROJECT_TOKEN`.
+The test workflow uploads coverage for pushes to `main` when the secret is set.
+
+[qt-multimedia]: https://doc.qt.io/qt-6/qtmultimedia-index.html
+[codacy]: https://docs.codacy.com/coverage-reporter/

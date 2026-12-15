@@ -1,0 +1,353 @@
+"""Main window and microscope image measurement workflow."""
+
+import argparse
+import os
+import sys
+from importlib.metadata import version
+from pathlib import Path
+from time import monotonic
+
+import numpy as np
+from numpy.typing import NDArray
+from PyQt6.QtCore import QLibraryInfo, Qt, QTimer
+from PyQt6.QtGui import QAction, QImageReader, QKeySequence
+from PyQt6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QLabel,
+    QMainWindow,
+    QMessageBox,
+    QScrollArea,
+    QSplitter,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .imaging import CameraFeed, image_to_rgb, rgb_to_image
+from .measurement import Measurement, channel_histograms, greyscale
+from .panels import ControlsPanel, SourcePanel
+from .viewer import ChannelHistograms, ImageView
+
+
+class MainWindow(QMainWindow):
+    """Coordinate source changes, selection previews, and measurements."""
+
+    def __init__(self, camera: CameraFeed | None = None) -> None:
+        super().__init__()
+        self.setWindowTitle("Stoner Image")
+        self.resize(1280, 850)
+        self.camera = CameraFeed(self) if camera is None else camera
+        self.measurement: Measurement | None = None
+        self._frame: NDArray[np.uint8] | None = None
+        self._path: Path | None = None
+        self._live = False
+        self._last_histogram = 0.0
+
+        self.sources = SourcePanel()
+        self.image = ImageView()
+        self.histograms = ChannelHistograms()
+        self.controls = ControlsPanel()
+        self.source_caption = QLabel("Open an image or start the live feed")
+        self.source_caption.setTextFormat(Qt.TextFormat.PlainText)
+        self.source_caption.setWordWrap(True)
+        self._build_layout()
+        self._build_actions()
+        self._connect_controls()
+        self._update_devices()
+        self._refresh_selection()
+
+    def _build_layout(self) -> None:
+        center = QWidget()
+        layout = QVBoxLayout(center)
+        layout.addWidget(self.source_caption)
+        layout.addWidget(self.image, stretch=2)
+        layout.addWidget(self.histograms, stretch=1)
+        self.histograms.setMinimumHeight(200)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(self.controls)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        scroll.setMinimumWidth(self.controls.minimumSizeHint().width() + 16)
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
+        splitter.addWidget(self.sources)
+        splitter.addWidget(center)
+        splitter.addWidget(scroll)
+        splitter.setSizes([320, 640, 320])
+        self.setCentralWidget(splitter)
+
+    def _build_actions(self) -> None:
+        file_menu = self.menuBar().addMenu("&File")
+        file_menu.addAction(
+            "&Open image…", QKeySequence.StandardKey.Open, self._open_dialog
+        )
+        self.save_action = file_menu.addAction(
+            "&Save image as PNG…", QKeySequence.StandardKey.Save, self._save_image
+        )
+        self.save_action.setEnabled(False)
+        file_menu.addSeparator()
+        file_menu.addAction("&Quit", QKeySequence.StandardKey.Quit, self.close)
+        view = self.menuBar().addMenu("&View")
+        view.addAction("&Fit image", QKeySequence("F"), self.image.fit_image)
+
+        selection = self.menuBar().addMenu("&Selection")
+        self.accept_action = QAction("&Accept", self)
+        self.accept_action.setShortcuts([QKeySequence("Return"), QKeySequence("Enter")])
+        self.accept_action.triggered.connect(self._accept)
+        self.remove_action = selection.addAction(
+            "&Delete", QKeySequence("Delete"), self._remove
+        )
+        self.cancel_action = selection.addAction(
+            "&Cancel", QKeySequence("Escape"), self._cancel
+        )
+        selection.insertAction(self.remove_action, self.accept_action)
+        self.controls.accept.setDefaultAction(self.accept_action)
+        self.controls.remove.setDefaultAction(self.remove_action)
+        self.controls.cancel.setDefaultAction(self.cancel_action)
+
+    def _connect_controls(self) -> None:
+        self.sources.image_chosen.connect(self.open_image)
+        self.sources.live_requested.connect(self._start_live)
+        self.sources.capture_requested.connect(self._capture)
+        self.camera.devices_changed.connect(self._update_devices)
+        self.camera.frame_ready.connect(self._show_live_frame)
+        self.camera.failed.connect(self._camera_failed)
+        self.image.pixel_clicked.connect(self._select_pixel)
+        self.controls.brightness.valueChanged.connect(self._render_image)
+        self.controls.contrast.valueChanged.connect(self._render_image)
+        self.controls.scale.valueChanged.connect(self._update_totals)
+        self._preview_timer = QTimer(self, singleShot=True, interval=16)
+        self._preview_timer.timeout.connect(self._update_preview)
+        self.histograms.ranges_changed.connect(self._queue_preview)
+
+    def _update_devices(self) -> None:
+        self.sources.update_cameras(self.camera.devices())
+
+    def _open_dialog(self) -> None:
+        if path := self.sources.open_dialog():
+            self.open_image(path)
+
+    def open_image(self, filename: str) -> None:
+        """Open a saved image and apply its metadata orientation before measuring."""
+        path = Path(filename).resolve()
+        if path == self._path:
+            return
+        reader = QImageReader(str(path))
+        reader.setAutoTransform(True)
+        image = reader.read()
+        if image.isNull():
+            self.statusBar().showMessage(
+                f"Could not open {path.name}. {reader.errorString()}", 8000
+            )
+        elif self._can_change_source():
+            self._set_still(image_to_rgb(image), path.name)
+            self._path = path
+
+    def _can_change_source(self) -> bool:
+        model = self.measurement
+        if model is None or not (model.regions or model.draft):
+            return True
+        choice = QMessageBox.question(
+            self,
+            "Change image",
+            "Open the new source and discard the selections on this image?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+            QMessageBox.StandardButton.Cancel,
+        )
+        return choice == QMessageBox.StandardButton.Yes
+
+    def _start_live(self) -> None:
+        device = self.sources.camera.currentData()
+        if device is None or not self._can_change_source():
+            return
+        self._preview_timer.stop()
+        self._path = None
+        self.measurement = None
+        self._frame = None
+        self._last_histogram = 0.0
+        self._live = True
+        self.save_action.setEnabled(False)
+        self.sources.capture.setEnabled(False)
+        self.source_caption.setText(f"Live • {device.description()}")
+        self.image.clear_image()
+        self.histograms.clear_counts()
+        self._refresh_selection()
+        self.statusBar().showMessage("Waiting for a camera frame…")
+        self.camera.start(device)
+
+    def _show_live_frame(self, rgb: NDArray[np.uint8]) -> None:
+        if not self._live:
+            return
+        fit = self._frame is None or rgb.shape != self._frame.shape
+        self._frame = rgb
+        self._render_image(fit=fit)
+        if fit:
+            self.sources.capture.setEnabled(True)
+            self.statusBar().showMessage("Capture a frame to begin measuring.")
+        now = monotonic()
+        if now - self._last_histogram >= 0.3:
+            self._last_histogram = now
+            self.histograms.set_counts(channel_histograms(rgb, greyscale(rgb)))
+
+    def _capture(self) -> None:
+        if self._live and self._frame is not None:
+            self._set_still(self._frame, "Captured frame")
+
+    def _camera_failed(self, description: str) -> None:
+        if not self._live:
+            return
+        if self._frame is not None:
+            self._capture()
+        else:
+            self._stop_live()
+            self.source_caption.setText("Camera unavailable")
+        self.statusBar().showMessage(f"Camera error. {description}", 8000)
+
+    def _stop_live(self) -> None:
+        self._live = False
+        self.camera.stop()
+        self.sources.capture.setEnabled(False)
+
+    def _set_still(self, rgb: NDArray[np.uint8], name: str) -> None:
+        self._preview_timer.stop()
+        self._stop_live()
+        self._frame = rgb
+        self.measurement = Measurement(rgb)
+        self.histograms.set_counts(channel_histograms(rgb, self.measurement.grey))
+        height, width = rgb.shape[:2]
+        self.source_caption.setText(f"{name}  ·  {width:,} × {height:,} px")
+        self._render_image(fit=True)
+        self._refresh_selection()
+        self.save_action.setEnabled(True)
+        self.statusBar().showMessage("Click a film pixel to start a selection.", 5000)
+
+    def _save_image(self) -> None:
+        if self.measurement is None:
+            return
+        dialog = QFileDialog(
+            self, "Save image", str(self.sources.root_path), "PNG image (*.png)"
+        )
+        dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
+        dialog.setDefaultSuffix("png")
+        dialog.selectFile("microscope.png")
+        if not dialog.exec():
+            return
+        (path,) = dialog.selectedFiles()
+        if rgb_to_image(self.measurement.rgb).save(path, "PNG"):
+            self.statusBar().showMessage(f"Saved {path}", 5000)
+        else:
+            self.statusBar().showMessage(f"Could not save {path}", 8000)
+
+    def _render_image(self, _value: int = 0, *, fit: bool = False) -> None:
+        if self._frame is None:
+            return
+        brightness = self.controls.brightness.value()
+        contrast = self.controls.contrast.value()
+        rgb = self._frame
+        if brightness or contrast:
+            values = (np.arange(256) - 127.5) * (2 ** (contrast / 50)) + 127.5
+            table = np.clip(values + brightness * 2.55, 0, 255).astype(np.uint8)
+            rgb = table[rgb]
+        self.image.show_rgb(rgb, fit=fit)
+
+    def _select_pixel(self, x: int, y: int) -> None:
+        if model := self.measurement:
+            self._preview_timer.stop()
+            model.select((x, y))
+            self._refresh_selection()
+
+    def _queue_preview(self) -> None:
+        if not self._preview_timer.isActive():
+            self._preview_timer.start()
+
+    def _update_preview(self) -> None:
+        if model := self.measurement:
+            model.update_bounds(self.histograms.bounds())
+            self._sync_preview()
+
+    def _refresh_selection(self) -> None:
+        model = self.measurement
+        if model is not None and model.draft is not None:
+            self.histograms.show_selection(
+                model.draft.bounds, model.values_at(model.draft.seed)
+            )
+        else:
+            self.histograms.clear_selection()
+        self._sync_preview()
+        self._update_totals()
+
+    def _sync_preview(self) -> None:
+        model = self.measurement
+        draft = model.draft if model is not None else None
+        count = int(np.count_nonzero(draft.mask)) if draft is not None else 0
+        self.accept_action.setEnabled(bool(count))
+        self.remove_action.setEnabled(draft is not None)
+        self.cancel_action.setEnabled(draft is not None)
+        if draft is not None:
+            hint = "Drag the histogram edges to adjust the match."
+            if not count:
+                hint = "Include the seed marker in all four ranges."
+            self.controls.preview.setText(f"{count:,} px in preview\n{hint}")
+        elif self._live:
+            self.controls.preview.setText("Capture a frame to measure.")
+        else:
+            self.controls.preview.setText("Select a film pixel to begin.")
+        self.image.show_regions(model)
+
+    def _accept(self) -> None:
+        if model := self.measurement:
+            self._preview_timer.stop()
+            model.update_bounds(self.histograms.bounds())
+            if model.accept():
+                self._refresh_selection()
+            else:
+                self._sync_preview()
+
+    def _remove(self) -> None:
+        if model := self.measurement:
+            self._preview_timer.stop()
+            model.remove()
+            self._refresh_selection()
+
+    def _cancel(self) -> None:
+        if model := self.measurement:
+            self._preview_timer.stop()
+            model.draft = None
+            self._refresh_selection()
+
+    def _update_totals(self) -> None:
+        model = self.measurement
+        pixels = model.pixel_count if model is not None else 0
+        scale = self.controls.scale.value()
+        area = model.area(scale) if model is not None else None
+        self.controls.pixels.setText(f"{pixels:,} px")
+        if scale > 0:
+            self.controls.area.setText(f"{area or 0:,.6g} µm²")
+        else:
+            self.controls.area.setText("Set a scale to calculate area")
+
+    def closeEvent(self, event) -> None:
+        self._stop_live()
+        self._preview_timer.stop()
+        self.image.close()
+        self.histograms.close()
+        super().closeEvent(event)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run the application or open a microscope image from the command line."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image", nargs="?", help="path to a saved microscope image")
+    parser.add_argument("--version", action="version", version=version("stoner-image"))
+    args = parser.parse_args(argv)
+    if sys.platform == "win32":
+        plugins = Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath))
+        if (plugins / "multimedia" / "windowsmediaplugin.dll").is_file():
+            os.environ.setdefault("QT_MEDIA_BACKEND", "windows")
+    application = QApplication([parser.prog])
+    window = MainWindow()
+    if args.image:
+        window.open_image(args.image)
+    window.show()
+    return application.exec()

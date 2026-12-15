@@ -1,0 +1,11 @@
+---
+engines:
+  bandit:
+    exclude_paths:
+      - "tests/**"
+  prospector:
+    exclude_paths:
+      - "tests/**"
+  metric:
+    exclude_paths:
+      - "tests/**"

@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.conda/
+.conda-cache/
+.conda-build/
+.coverage*
+coverage.xml
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+conda-dist/

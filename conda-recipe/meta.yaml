@@ -1,0 +1,39 @@
+{% set version = load_file_regex("../pyproject.toml", '(?m)^version = "([^"]+)"', from_recipe_dir=True)[1] %}
+
+package:
+  name: stoner_image
+  version: {{ version }}
+
+source:
+  git_url: ..
+  git_rev: HEAD
+
+build:
+  number: 0
+  noarch: python
+  script: {{ PYTHON }} -m pip install . --no-deps --no-build-isolation
+  entry_points:
+    - stoner-image = stoner_image.app:main
+
+requirements:
+  host:
+    - python 3.13
+    - pip
+    - setuptools >=77
+  run:
+    - python >=3.12
+    - numpy >=2
+    - scipy >=1.13
+    - pyqt6 >=6.8,<7
+    - pyqt6-multimedia >=6.8,<7
+    - pyqtgraph >=0.14
+
+test:
+  imports:
+    - stoner_image.app
+  commands:
+    - stoner-image --version
+
+about:
+  home: https://github.com/gb119/stoner_image
+  summary: Measure thin-film area from microscope images and live camera captures.

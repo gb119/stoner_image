@@ -1,0 +1,63 @@
+name: Packages
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  wheel:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install build twine
+      - run: python -m build
+      - run: python -m twine check dist/*
+      - name: Smoke-test the installed wheel
+        shell: pwsh
+        run: |
+          $wheel = (Get-ChildItem dist/*.whl).FullName
+          python -m pip install "$wheel"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -I -m stoner_image --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python-packages
+          path: dist/
+          if-no-files-found: error
+
+  conda:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: conda-incubator/setup-miniconda@fc2d68f6413eb2d87b895e92f8584b5b94a10167
+        with:
+          miniforge-version: latest
+          python-version: "3.13"
+          activate-environment: conda-packaging
+          channels: conda-forge
+          channel-priority: strict
+          conda-build-version: "*"
+      - name: Build and test the Conda package
+        run: conda build conda-recipe --override-channels -c conda-forge --no-anaconda-upload --package-format 2 --output-folder conda-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: conda-package
+          path: conda-dist/noarch/stoner_image-*.conda
+          if-no-files-found: error

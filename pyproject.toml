@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "stoner-image"
+version = "0.1.0"
+description = "Measure thin-film area from microscope images and live camera captures."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy>=2",
+    "scipy>=1.13",
+    "PyQt6>=6.8,<7",
+    "pyqtgraph>=0.14",
+]
+
+[project.urls]
+Repository = "https://github.com/gb119/stoner_image"
+
+[project.gui-scripts]
+stoner-image = "stoner_image.app:main"
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-qt>=4.4", "pytest-cov>=6", "ruff>=0.11", "build", "twine"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+qt_api = "pyqt6"
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+
+[tool.coverage.run]
+source = ["src"]
+relative_files = true
