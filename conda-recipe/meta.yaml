@@ -1,4 +1,4 @@
-{% set version = load_file_regex("../pyproject.toml", '(?m)^version = "([^"]+)"', from_recipe_dir=True)[1] %}
+{% set version = load_file_regex(load_file="../pyproject.toml", regex_pattern='(?m)^version = "([^"]+)"', from_recipe_dir=True)[1] %}
 
 package:
   name: stoner_image

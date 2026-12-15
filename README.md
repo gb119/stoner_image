@@ -19,6 +19,15 @@ when that plugin is present. Windows must expose the microscope as a camera. In
 Windows **Settings → Privacy & security → Camera**, enable camera access for
 desktop apps if access is disabled.
 
+Use **Edit → Preferences** to follow the system theme or choose Light or Dark.
+Stoner Image remembers the setting between launches.
+
+**Edit → Copy Image** (Ctrl+C) copies the displayed pixels at full image
+resolution, including display adjustments. **Copy Image with Selection**
+(Ctrl+Shift+C) also includes the coloured selection overlay. **Paste Image**
+(Ctrl+V) opens a clipboard image as a fresh measurement source and resets the
+display adjustments for that image.
+
 ## Measure a film
 
 1. Choose a folder in **Saved images** and select an image, or choose a camera,
@@ -53,7 +62,7 @@ conda run -n stoner_image ruff format --check
 conda run -n stoner_image python -m pytest --cov --cov-report=xml
 conda run -n stoner_image python -m build --no-isolation
 conda run -n stoner_image python -m twine check dist/*
-conda run -n stoner_image conda build conda-recipe --override-channels -c conda-forge --no-anaconda-upload --package-format 2 --output-folder conda-dist
+conda run -n stoner_image conda-build conda-recipe --override-channels -c conda-forge --no-anaconda-upload --package-format 2 --output-folder conda-dist
 ```
 
 The Conda recipe builds from the current Git commit. GitHub Actions tests the

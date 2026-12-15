@@ -166,7 +166,7 @@ class ControlsPanel(QWidget):
         display_layout.addRow("&Brightness", self.brightness)
         display_layout.addRow("&Contrast", self.contrast)
         reset = QPushButton("Reset display")
-        reset.clicked.connect(self._reset_display)
+        reset.clicked.connect(self.reset_display)
         display_layout.addRow(reset)
         calibration = QGroupBox("Calibration")
         QFormLayout(calibration).addRow("&Scale", self.scale)
@@ -195,6 +195,6 @@ class ControlsPanel(QWidget):
         slider.setToolTip(f"{name} +0")
         return slider
 
-    def _reset_display(self) -> None:
+    def reset_display(self) -> None:
         self.brightness.setValue(0)
         self.contrast.setValue(0)

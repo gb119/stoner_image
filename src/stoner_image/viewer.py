@@ -18,7 +18,6 @@ class ImageView(pg.GraphicsLayoutWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setBackground("#141820")
         self._view = self.addViewBox(lockAspect=True, invertY=True, enableMenu=False)
         self._image = pg.ImageItem(axisOrder="row-major")
         self._overlay = pg.ImageItem(axisOrder="row-major")
@@ -29,6 +28,9 @@ class ImageView(pg.GraphicsLayoutWidget):
         self._view.addItem(self._overlay)
         self._view.addItem(self._seed, ignoreBounds=True)
         self.scene().sigMouseClicked.connect(self._on_click)
+
+    def set_dark_mode(self, dark: bool) -> None:
+        self.setBackground("#141820" if dark else "#e5eaf1")
 
     def show_rgb(self, rgb: NDArray[np.uint8], *, fit: bool = False) -> None:
         self._image.setImage(rgb, autoLevels=False, levels=None)
@@ -42,6 +44,18 @@ class ImageView(pg.GraphicsLayoutWidget):
     def clear_image(self) -> None:
         self._image.clear()
         self.show_regions(None)
+
+    def displayed_pixels(
+        self, *, with_selection: bool = False
+    ) -> NDArray[np.uint8] | None:
+        """Return the displayed RGB raster, optionally composited with the selection."""
+        rgb = self._image.image
+        overlay = self._overlay.image
+        if rgb is None or overlay is None or not with_selection:
+            return rgb
+        alpha = overlay[..., 3:4].astype(np.uint16)
+        blended = (rgb * (255 - alpha) + overlay[..., :3] * alpha + 127) // 255
+        return blended.astype(np.uint8)
 
     def show_regions(self, measurement: Measurement | None) -> None:
         self._seed.clear()
@@ -78,46 +92,76 @@ class ChannelHistograms(QWidget):
     """Show one aligned intensity histogram and editable range per channel."""
 
     ranges_changed = pyqtSignal()
+    CHANNELS = ("R", "G", "B", "Grey")
 
     def __init__(self) -> None:
         super().__init__()
         self._plots = pg.GraphicsLayoutWidget()
-        self._plots.setBackground("#141820")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(QLabel("Colour histograms"))
         layout.addWidget(self._plots)
         self._curves: list[pg.PlotDataItem] = []
+        self._channels: list[pg.PlotItem] = []
         self._ranges: list[pg.LinearRegionItem] = []
         self._markers: list[pg.InfiniteLine] = []
         self._setting_ranges = False
-        for row, (label, colour) in enumerate(
-            (("R", "#ff8189"), ("G", "#69dea9"), ("B", "#81b5ff"), ("Grey", "#cad5e6"))
-        ):
-            self._add_channel(row, label, colour)
+        for row in range(len(self.CHANNELS)):
+            self._add_channel(row)
+        self.set_dark_mode(False)
         self.clear_selection()
 
-    def _add_channel(self, row: int, label: str, colour: str) -> None:
+    def _add_channel(self, row: int) -> None:
         plot = self._plots.addPlot(row=row, col=0, enableMenu=False)
         plot.setMouseEnabled(x=False, y=False)
         plot.hideButtons()
         plot.setXRange(0, 255, padding=0.01)
-        plot.setLabel("left", label, color=colour)
         plot.getAxis("left").setWidth(51)
         plot.getAxis("left").setStyle(showValues=False)
         plot.showAxis("bottom", row == 3)
-        self._curves.append(plot.plot(pen=pg.mkPen(colour, width=1.4)))
-        shade = pg.mkColor(colour)
-        shade.setAlpha(48)
-        region = pg.LinearRegionItem(
-            (0, 255), bounds=(0, 255), brush=shade, pen=colour, swapMode="sort"
-        )
-        marker = pg.InfiniteLine(pen=pg.mkPen("white", width=1))
+        self._channels.append(plot)
+        self._curves.append(plot.plot())
+        region = pg.LinearRegionItem((0, 255), bounds=(0, 255), swapMode="sort")
+        marker = pg.InfiniteLine()
         region.sigRegionChanged.connect(self._emit_change)
         plot.addItem(region, ignoreBounds=True)
         plot.addItem(marker, ignoreBounds=True)
         self._ranges.append(region)
         self._markers.append(marker)
+
+    def set_dark_mode(self, dark: bool) -> None:
+        """Update channel and range colours for the plot background."""
+        self._plots.setBackground("#141820" if dark else "#f8fafd")
+        colours = (
+            ("#ff8189", "#69dea9", "#81b5ff", "#cad5e6")
+            if dark
+            else ("#a52843", "#176a4b", "#245eb0", "#435875")
+        )
+        axis_colour = "#aebbd0" if dark else "#515f75"
+        for label, colour, plot, curve, region, marker in zip(
+            self.CHANNELS,
+            colours,
+            self._channels,
+            self._curves,
+            self._ranges,
+            self._markers,
+            strict=True,
+        ):
+            plot.setLabel("left", label, color=colour)
+            for side in ("left", "bottom"):
+                axis = plot.getAxis(side)
+                axis.setPen(axis_colour)
+                axis.setTextPen(axis_colour)
+            curve.setPen(pg.mkPen(colour, width=1.4))
+            shade = pg.mkColor(colour)
+            shade.setAlpha(48)
+            region.setBrush(shade)
+            hover = pg.mkColor(colour)
+            hover.setAlpha(75)
+            region.setHoverBrush(hover)
+            for line in region.lines:
+                line.setPen(colour)
+            marker.setPen("white" if dark else "#132032", width=1)
 
     def set_counts(self, counts: tuple[NDArray[np.intp], ...]) -> None:
         for curve, values in zip(self._curves, counts, strict=True):

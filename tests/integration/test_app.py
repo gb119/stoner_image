@@ -1,10 +1,12 @@
 import numpy as np
 import pytest
-from PyQt6.QtCore import QObject, QPointF, Qt, pyqtSignal
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QObject, QPointF, QSettings, Qt, pyqtSignal
+from PyQt6.QtGui import QPalette
+from PyQt6.QtWidgets import QApplication, QDialogButtonBox
 
 from stoner_image.app import MainWindow
-from stoner_image.imaging import rgb_to_image
+from stoner_image.appearance import PreferencesDialog
+from stoner_image.imaging import image_to_rgb, rgb_to_image
 
 
 class FakeDevice:
@@ -38,8 +40,9 @@ class FakeCamera(QObject):
 
 
 @pytest.fixture
-def window(qtbot):
-    widget = MainWindow(FakeCamera())
+def window(qtbot, tmp_path):
+    settings = QSettings(str(tmp_path / "appearance.ini"), QSettings.Format.IniFormat)
+    widget = MainWindow(FakeCamera(), settings)
     qtbot.addWidget(widget)
     widget.show()
     return widget
@@ -110,6 +113,80 @@ def test_capture_freezes_preview_and_releases_camera(qtbot, window):
     qtbot.waitUntil(window.accept_action.isEnabled)
     qtbot.keyClick(window.image, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)
     assert window.controls.pixels.text() == "15 px"
+
+
+def test_appearance_updates_widgets_and_histograms_and_persists(
+    qtbot, tmp_path, window
+):
+    role = QPalette.ColorRole.Window
+    change_theme(qtbot, window, "light")
+    qtbot.waitUntil(lambda: window.palette().color(role).name() == "#f5f5f5")
+    light = window.palette().color(role)
+    light_plot = window.histograms._plots.backgroundBrush().color()
+
+    change_theme(qtbot, window, "dark")
+    qtbot.waitUntil(
+        lambda: window.palette().color(role).lightness() < light.lightness()
+    )
+    assert (
+        window.histograms._plots.backgroundBrush().color().lightness()
+        < light_plot.lightness()
+    )
+    change_theme(qtbot, window, "light", accept=False)
+    window.close()
+    settings = QSettings(str(tmp_path / "appearance.ini"), QSettings.Format.IniFormat)
+    reopened = MainWindow(FakeCamera(), settings)
+    qtbot.addWidget(reopened)
+    reopened.show()
+    change_theme(qtbot, reopened, "system", expected="dark")
+    assert settings.value("appearance") == "system"
+
+
+def change_theme(qtbot, window, mode, *, accept=True, expected=None):
+    window.preferences_action.trigger()
+    qtbot.waitUntil(
+        lambda: isinstance(QApplication.activeModalWidget(), PreferencesDialog)
+    )
+    dialog = QApplication.activeModalWidget()
+    if expected is not None:
+        assert dialog.theme.currentData() == expected
+    dialog.theme.setCurrentIndex(dialog.theme.findData(mode))
+    buttons = dialog.findChild(QDialogButtonBox)
+    button = (
+        QDialogButtonBox.StandardButton.Ok
+        if accept
+        else QDialogButtonBox.StandardButton.Cancel
+    )
+    qtbot.mouseClick(buttons.button(button), Qt.MouseButton.LeftButton)
+    qtbot.waitUntil(lambda: QApplication.activeModalWidget() is None)
+
+
+def test_copy_with_overlay_and_paste_displayed_pixels(qtbot, window):
+    clipboard = QApplication.clipboard()
+    clipboard.setText("Text is not an image")
+    assert not window.paste_action.isEnabled()
+    rgb = np.array([[[40, 40, 40], [100, 100, 100]]], dtype=np.uint8)
+    window._set_still(rgb, "Film")
+    window.controls.brightness.setValue(10)
+    click_pixel(qtbot, window, 0, 0)
+    qtbot.waitUntil(window.copy_overlay_action.isEnabled)
+
+    qtbot.keyClick(window.image, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    plain = image_to_rgb(clipboard.image())
+    assert np.array_equal(plain, rgb + 25)
+
+    modifiers = Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+    qtbot.keyClick(window.image, Qt.Key.Key_C, modifiers)
+    overlay = image_to_rgb(clipboard.image())
+    assert overlay.tolist() == [[[180, 137, 62], [125, 125, 125]]]
+
+    qtbot.keyClick(window.image, Qt.Key.Key_Escape)
+    qtbot.keyClick(window.image, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
+    assert window.source_caption.text().startswith("Clipboard image")
+    assert np.array_equal(window.measurement.rgb, overlay)
+    assert window.controls.brightness.value() == 0
+    assert window.measurement.pixel_count == 0
+    clipboard.clear()
 
 
 if __name__ == "__main__":

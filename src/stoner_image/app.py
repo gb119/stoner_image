@@ -9,8 +9,8 @@ from time import monotonic
 
 import numpy as np
 from numpy.typing import NDArray
-from PyQt6.QtCore import QLibraryInfo, Qt, QTimer
-from PyQt6.QtGui import QAction, QImageReader, QKeySequence
+from PyQt6.QtCore import QLibraryInfo, QSettings, Qt, QTimer
+from PyQt6.QtGui import QAction, QImageReader, QKeySequence, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .appearance import THEME_MODES, PreferencesDialog, application_palette
 from .imaging import CameraFeed, image_to_rgb, rgb_to_image
 from .measurement import Measurement, channel_histograms, greyscale
 from .panels import ControlsPanel, SourcePanel
@@ -32,7 +33,9 @@ from .viewer import ChannelHistograms, ImageView
 class MainWindow(QMainWindow):
     """Coordinate source changes, selection previews, and measurements."""
 
-    def __init__(self, camera: CameraFeed | None = None) -> None:
+    def __init__(
+        self, camera: CameraFeed | None = None, settings: QSettings | None = None
+    ) -> None:
         super().__init__()
         self.setWindowTitle("Stoner Image")
         self.resize(1280, 850)
@@ -42,6 +45,10 @@ class MainWindow(QMainWindow):
         self._path: Path | None = None
         self._live = False
         self._last_histogram = 0.0
+        self._settings = (
+            settings if settings is not None else QSettings("gb119", "Stoner Image")
+        )
+        self._platform_style = QApplication.style().objectName()
 
         self.sources = SourcePanel()
         self.image = ImageView()
@@ -52,6 +59,11 @@ class MainWindow(QMainWindow):
         self.source_caption.setWordWrap(True)
         self._build_layout()
         self._build_actions()
+        appearance = self._settings.value("appearance", "system", type=str)
+        if appearance not in THEME_MODES:
+            appearance = "system"
+        self._apply_appearance(appearance)
+        QApplication.styleHints().colorSchemeChanged.connect(self._update_plot_colors)
         self._connect_controls()
         self._update_devices()
         self._refresh_selection()
@@ -88,6 +100,26 @@ class MainWindow(QMainWindow):
         self.save_action.setEnabled(False)
         file_menu.addSeparator()
         file_menu.addAction("&Quit", QKeySequence.StandardKey.Quit, self.close)
+        edit = self.menuBar().addMenu("&Edit")
+        self.copy_action = edit.addAction(
+            "&Copy Image", QKeySequence.StandardKey.Copy, self._copy_image
+        )
+        self.copy_action.setEnabled(False)
+        self.copy_overlay_action = edit.addAction(
+            "Copy Image with &Selection",
+            QKeySequence("Ctrl+Shift+C"),
+            self._copy_with_selection,
+        )
+        self.paste_action = edit.addAction(
+            "&Paste Image", QKeySequence.StandardKey.Paste, self._paste_image
+        )
+        edit.addSeparator()
+        self.preferences_action = edit.addAction(
+            "&Preferences…",
+            QKeySequence.StandardKey.Preferences,
+            self._open_preferences,
+        )
+        self.preferences_action.setMenuRole(QAction.MenuRole.PreferencesRole)
         view = self.menuBar().addMenu("&View")
         view.addAction("&Fit image", QKeySequence("F"), self.image.fit_image)
 
@@ -106,7 +138,45 @@ class MainWindow(QMainWindow):
         self.controls.remove.setDefaultAction(self.remove_action)
         self.controls.cancel.setDefaultAction(self.cancel_action)
 
+    def _open_preferences(self) -> None:
+        dialog = PreferencesDialog(self._appearance, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.accepted.connect(
+            lambda: self._choose_appearance(dialog.theme.currentData())
+        )
+        dialog.open()
+
+    def _choose_appearance(self, mode: str) -> None:
+        self._settings.setValue("appearance", mode)
+        self._settings.sync()
+        self._apply_appearance(mode)
+
+    def _apply_appearance(self, mode: str) -> None:
+        self._appearance = mode
+        QApplication.styleHints().setColorScheme(THEME_MODES[mode])
+        style = self._platform_style if mode == "system" else "fusion"
+        if QApplication.style().objectName() != style:
+            QApplication.setStyle(style)
+        palette = (
+            QPalette() if mode == "system" else application_palette(mode == "dark")
+        )
+        QApplication.setPalette(palette)
+        QApplication.setAttribute(
+            Qt.ApplicationAttribute.AA_DontUseNativeDialogs, mode != "system"
+        )
+        self._update_plot_colors()
+
+    def _update_plot_colors(self) -> None:
+        dark = self._appearance == "dark" or (
+            self._appearance == "system"
+            and QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
+        )
+        self.image.set_dark_mode(dark)
+        self.histograms.set_dark_mode(dark)
+
     def _connect_controls(self) -> None:
+        QApplication.clipboard().dataChanged.connect(self._update_paste_action)
+        self._update_paste_action()
         self.sources.image_chosen.connect(self.open_image)
         self.sources.live_requested.connect(self._start_live)
         self.sources.capture_requested.connect(self._capture)
@@ -127,6 +197,29 @@ class MainWindow(QMainWindow):
     def _open_dialog(self) -> None:
         if path := self.sources.open_dialog():
             self.open_image(path)
+
+    def _update_paste_action(self) -> None:
+        data = QApplication.clipboard().mimeData()
+        self.paste_action.setEnabled(data is not None and data.hasImage())
+
+    def _copy_image(self, *, with_selection: bool = False) -> None:
+        rgb = self.image.displayed_pixels(with_selection=with_selection)
+        if rgb is not None:
+            QApplication.clipboard().setImage(rgb_to_image(rgb))
+            message = (
+                "Copied image with selection." if with_selection else "Copied image."
+            )
+            self.statusBar().showMessage(message, 4000)
+
+    def _copy_with_selection(self) -> None:
+        self._copy_image(with_selection=True)
+
+    def _paste_image(self) -> None:
+        image = QApplication.clipboard().image()
+        if not image.isNull() and self._can_change_source():
+            self._path = None
+            self.controls.reset_display()
+            self._set_still(image_to_rgb(image), "Clipboard image")
 
     def open_image(self, filename: str) -> None:
         """Open a saved image and apply its metadata orientation before measuring."""
@@ -168,6 +261,7 @@ class MainWindow(QMainWindow):
         self._last_histogram = 0.0
         self._live = True
         self.save_action.setEnabled(False)
+        self.copy_action.setEnabled(False)
         self.sources.capture.setEnabled(False)
         self.source_caption.setText(f"Live • {device.description()}")
         self.image.clear_image()
@@ -184,6 +278,7 @@ class MainWindow(QMainWindow):
         self._render_image(fit=fit)
         if fit:
             self.sources.capture.setEnabled(True)
+            self.copy_action.setEnabled(True)
             self.statusBar().showMessage("Capture a frame to begin measuring.")
         now = monotonic()
         if now - self._last_histogram >= 0.3:
@@ -220,6 +315,7 @@ class MainWindow(QMainWindow):
         self._render_image(fit=True)
         self._refresh_selection()
         self.save_action.setEnabled(True)
+        self.copy_action.setEnabled(True)
         self.statusBar().showMessage("Click a film pixel to start a selection.", 5000)
 
     def _save_image(self) -> None:
@@ -284,6 +380,9 @@ class MainWindow(QMainWindow):
         self.accept_action.setEnabled(bool(count))
         self.remove_action.setEnabled(draft is not None)
         self.cancel_action.setEnabled(draft is not None)
+        self.copy_overlay_action.setEnabled(
+            model is not None and bool(count or model.regions)
+        )
         if draft is not None:
             hint = "Drag the histogram edges to adjust the match."
             if not count:
