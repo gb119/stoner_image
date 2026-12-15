@@ -1,12 +1,13 @@
 import numpy as np
 import pytest
-from PyQt6.QtCore import QObject, QPointF, QSettings, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QSettings, Qt, pyqtSignal
 from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import QApplication, QDialogButtonBox
 
 from stoner_image.app import MainWindow
 from stoner_image.appearance import PreferencesDialog
 from stoner_image.imaging import image_to_rgb, rgb_to_image
+from stoner_image.panels import LinearCalibrationDialog
 
 
 class FakeDevice:
@@ -48,11 +49,18 @@ def window(qtbot, tmp_path):
     return widget
 
 
-def click_pixel(qtbot, window, x, y):
+def pixel_position(window, x, y):
     QApplication.processEvents()
     scene = window.image._image.mapToScene(QPointF(x + 0.5, y + 0.5))
-    position = window.image.mapFromScene(scene)
-    qtbot.mouseClick(window.image.viewport(), Qt.MouseButton.LeftButton, pos=position)
+    return window.image.mapFromScene(scene)
+
+
+def click_pixel(qtbot, window, x, y):
+    qtbot.mouseClick(
+        window.image.viewport(),
+        Qt.MouseButton.LeftButton,
+        pos=pixel_position(window, x, y),
+    )
 
 
 def test_open_from_tree_and_edit_with_histogram_and_keyboard(qtbot, tmp_path, window):
@@ -96,23 +104,192 @@ def test_open_from_tree_and_edit_with_histogram_and_keyboard(qtbot, tmp_path, wi
 
 
 def test_capture_freezes_preview_and_releases_camera(qtbot, window):
+    assert not window.calibrate_action.isEnabled()
     qtbot.mouseClick(window.sources.live, Qt.MouseButton.LeftButton)
     assert window.camera.running
     assert not window.sources.capture.isEnabled()
     rgb = np.full((3, 5, 3), 44, dtype=np.uint8)
     window.camera.frame_ready.emit(rgb)
     assert window.sources.capture.isEnabled()
+    assert not window.calibrate_action.isEnabled()
     click_pixel(qtbot, window, 1, 1)
     assert window.measurement is None
 
     qtbot.mouseClick(window.sources.capture, Qt.MouseButton.LeftButton)
     assert not window.camera.running
+    assert window.calibrate_action.isEnabled()
     window.camera.frame_ready.emit(np.zeros_like(rgb))
     click_pixel(qtbot, window, 1, 1)
     assert window.measurement.values_at((1, 1)) == (44, 44, 44, 44)
     qtbot.waitUntil(window.accept_action.isEnabled)
     qtbot.keyClick(window.image, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)
     assert window.controls.pixels.text() == "15 px"
+
+
+def test_calibrate_from_diagonal_feature_updates_scale_and_accepted_area(qtbot, window):
+    rgb = np.full((12, 16, 3), 20, dtype=np.uint8)
+    rgb[8:10, 8:10] = 100
+    window._set_still(rgb, "Film")
+    click_pixel(qtbot, window, 8, 8)
+    qtbot.keyClick(window.image, Qt.Key.Key_Return)
+    assert window.controls.pixels.text() == "4 px"
+
+    # The line tool takes precedence over ROI mode and works across a zoom.
+    tools = window.controls.selection_tool
+    tools.setCurrentIndex(tools.findData("ellipse"))
+    window.calibrate_action.trigger()
+    click_pixel(qtbot, window, 1, 1)
+    assert QApplication.activeModalWidget() is None
+    window.image._view.setRange(xRange=(0, 15), yRange=(0, 10), padding=0)
+    end = pixel_position(window, 13, 6)
+    qtbot.mouseMove(window.image.viewport(), pos=end)
+    line = window.image._calibration_line
+    assert line.isVisible()
+    assert line.line().length() == pytest.approx(13.0, abs=0.04)
+    qtbot.mouseClick(window.image.viewport(), Qt.MouseButton.LeftButton, pos=end)
+
+    qtbot.waitUntil(
+        lambda: isinstance(QApplication.activeModalWidget(), LinearCalibrationDialog)
+    )
+    dialog = QApplication.activeModalWidget()
+    ok = dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
+    assert not ok.isEnabled()
+    dialog.length.setValue(0.000001)
+    assert not ok.isEnabled()
+    dialog.length.setValue(2.5)
+    assert ok.isEnabled()
+    qtbot.mouseClick(ok, Qt.MouseButton.LeftButton)
+
+    scale = window.controls.scale.value()
+    assert scale == pytest.approx(5.2, abs=0.016)
+    assert window.controls.area.text() == f"{4 / scale**2:,.6g} µm²"
+    assert window.measurement.draft is None
+    assert tools.currentData() == "ellipse"
+    assert not line.isVisible()
+
+
+def test_cancel_linear_calibration_preserves_scale_and_draft(qtbot, window):
+    window._set_still(np.full((8, 8, 3), 90, dtype=np.uint8), "Film")
+    window.controls.scale.setValue(4)
+    click_pixel(qtbot, window, 2, 2)
+    draft = window.measurement.draft
+    window.calibrate_action.trigger()
+    click_pixel(qtbot, window, 3, 3)
+    click_pixel(qtbot, window, 3, 3)
+    assert QApplication.activeModalWidget() is None
+    qtbot.keyClick(window.image, Qt.Key.Key_Escape)
+    assert window.calibrate_action.isEnabled()
+    assert not window.image._calibration_line.isVisible()
+    assert window.measurement.draft is draft
+    assert window.controls.scale.value() == 4
+
+    window.calibrate_action.trigger()
+    click_pixel(qtbot, window, 2, 2)
+    click_pixel(qtbot, window, 6, 6)
+    qtbot.waitUntil(
+        lambda: isinstance(QApplication.activeModalWidget(), LinearCalibrationDialog)
+    )
+    dialog = QApplication.activeModalWidget()
+    dialog.length.setValue(3)
+    qtbot.mouseClick(
+        dialog.buttons.button(QDialogButtonBox.StandardButton.Cancel),
+        Qt.MouseButton.LeftButton,
+    )
+    assert window.controls.scale.value() == 4
+    assert window.measurement.draft is draft
+    assert window.accept_action.isEnabled()
+    assert not window.image._calibration_line.isVisible()
+
+
+@pytest.mark.parametrize(("tool", "sample_size"), [("rectangle", 25), ("ellipse", 21)])
+def test_drag_roi_sets_histogram_ranges_and_accepts_connected_film(
+    qtbot, window, tool, sample_size
+):
+    rgb = np.full((11, 11, 3), 20, dtype=np.uint8)
+    rgb[1:10, 1:10] = (70, 95, 130)
+    window._set_still(rgb, "Film")
+    tools = window.controls.selection_tool
+    tools.setCurrentIndex(tools.findData(tool))
+    start = pixel_position(window, 7, 7)
+    end = pixel_position(window, 3, 3)
+    viewport = window.image.viewport()
+    qtbot.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(viewport, pos=end)
+    qtbot.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)
+
+    qtbot.waitUntil(window.accept_action.isEnabled)
+    assert window.measurement.draft.seed == (5, 5)
+    assert window.histograms.bounds()[:3] == ((70, 70), (95, 95), (130, 130))
+    assert window.histograms._curves[0].yData.sum() == sample_size
+    assert "81 px in preview" in window.controls.preview.text()
+    assert not window.image._roi_outline.path().isEmpty()
+    qtbot.keyClick(window.image, Qt.Key.Key_Return)
+    assert window.controls.pixels.text() == "81 px"
+    assert window.histograms._curves[0].yData.sum() == 121
+    assert window.image._roi_outline.path().isEmpty()
+
+
+def test_histogram_cursor_distinguishes_moving_and_resizing_a_band(qtbot, window):
+    window._set_still(np.full((5, 5, 3), 100, dtype=np.uint8), "Film")
+    click_pixel(qtbot, window, 2, 2)
+    plots = window.histograms._plots
+    viewport = plots.viewport()
+    band = window.histograms._ranges[0]
+    band.setRegion((60, 160))
+    QApplication.processEvents()
+
+    def check_cursor(intensity, expected, *, offset=0):
+        point = QPointF(intensity, band.boundingRect().center().y())
+        position = plots.mapFromScene(band.mapToScene(point)) + QPoint(offset, 0)
+        qtbot.mouseMove(viewport, pos=position)
+        qtbot.waitUntil(lambda: viewport.cursor().shape() == expected)
+
+    check_cursor(100, Qt.CursorShape.OpenHandCursor)
+    check_cursor(60, Qt.CursorShape.SizeHorCursor)
+    check_cursor(100, Qt.CursorShape.OpenHandCursor)
+    check_cursor(60, Qt.CursorShape.SizeHorCursor, offset=-2)
+    check_cursor(100, Qt.CursorShape.OpenHandCursor)
+    check_cursor(160, Qt.CursorShape.SizeHorCursor)
+    check_cursor(200, Qt.CursorShape.ArrowCursor)
+    check_cursor(100, Qt.CursorShape.OpenHandCursor)
+    QApplication.sendEvent(viewport, QEvent(QEvent.Type.Leave))
+    assert viewport.cursor().shape() == Qt.CursorShape.ArrowCursor
+    check_cursor(200, Qt.CursorShape.ArrowCursor)
+    band.setRegion((100, 100))
+    check_cursor(100, Qt.CursorShape.SizeHorCursor)
+    window.cancel_action.trigger()
+    assert viewport.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+
+@pytest.mark.parametrize("keypad", [False, True])
+def test_morphology_shortcuts_close_a_hole_before_accepting(qtbot, window, keypad):
+    rgb = np.full((9, 9, 3), 20, dtype=np.uint8)
+    rgb[2:7, 2:7] = 100
+    rgb[4, 4] = 20
+    window._set_still(rgb, "Film")
+    click_pixel(qtbot, window, 3, 3)
+    assert "24 px in preview" in window.controls.preview.text()
+
+    plus_modifier = (
+        Qt.KeyboardModifier.KeypadModifier
+        if keypad
+        else Qt.KeyboardModifier.ShiftModifier
+    )
+    minus_modifier = (
+        Qt.KeyboardModifier.KeypadModifier if keypad else Qt.KeyboardModifier.NoModifier
+    )
+    qtbot.keyClick(window.image, Qt.Key.Key_Plus, plus_modifier)
+    assert "45 px in preview" in window.controls.preview.text()
+    qtbot.keyClick(window.image, Qt.Key.Key_Minus, minus_modifier)
+    assert window.controls.pixels.text() == "0 px"
+    expected = np.zeros((9, 9), dtype=bool)
+    expected[2:7, 2:7] = True
+    np.testing.assert_array_equal(window.measurement.draft.mask, expected)
+
+    qtbot.keyClick(window.image, Qt.Key.Key_Return)
+    assert window.controls.pixels.text() == "25 px"
+    assert not window.dilate_action.isEnabled()
+    assert not window.erode_action.isEnabled()
 
 
 def test_appearance_updates_widgets_and_histograms_and_persists(

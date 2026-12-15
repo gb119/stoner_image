@@ -13,6 +13,7 @@ from PyQt6.QtCore import QLibraryInfo, QSettings, Qt, QTimer
 from PyQt6.QtGui import QAction, QImageReader, QKeySequence, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
+    QDialog,
     QFileDialog,
     QLabel,
     QMainWindow,
@@ -25,8 +26,8 @@ from PyQt6.QtWidgets import (
 
 from .appearance import THEME_MODES, PreferencesDialog, application_palette
 from .imaging import CameraFeed, image_to_rgb, rgb_to_image
-from .measurement import Measurement, channel_histograms, greyscale
-from .panels import ControlsPanel, SourcePanel
+from .measurement import ROI, Measurement, channel_histograms, greyscale
+from .panels import ControlsPanel, LinearCalibrationDialog, SourcePanel
 from .viewer import ChannelHistograms, ImageView
 
 
@@ -123,7 +124,31 @@ class MainWindow(QMainWindow):
         view = self.menuBar().addMenu("&View")
         view.addAction("&Fit image", QKeySequence("F"), self.image.fit_image)
 
+        calibrate = self.menuBar().addMenu("&Calibrate")
+        self.calibrate_action = calibrate.addAction(
+            "From &Linear Feature…", self._begin_calibration
+        )
         selection = self.menuBar().addMenu("&Selection")
+        self.dilate_action = selection.addAction(
+            "Di&late", QKeySequence("+"), lambda: self._morph_preview(dilate=True)
+        )
+        self.erode_action = selection.addAction(
+            "&Erode", QKeySequence("-"), lambda: self._morph_preview(dilate=False)
+        )
+        for action, key in (
+            (self.dilate_action, Qt.Key.Key_Plus),
+            (self.erode_action, Qt.Key.Key_Minus),
+        ):
+            shortcuts = [
+                action.shortcut(),
+                QKeySequence(Qt.KeyboardModifier.KeypadModifier | key),
+            ]
+            if key == Qt.Key.Key_Plus:
+                shortcuts.append(QKeySequence(Qt.KeyboardModifier.ShiftModifier | key))
+            action.setShortcuts(shortcuts)
+        self.dilate_action.setStatusTip("Grow the preview by one pixel.")
+        self.erode_action.setStatusTip("Shrink the preview by one pixel.")
+        selection.addSeparator()
         self.accept_action = QAction("&Accept", self)
         self.accept_action.setShortcuts([QKeySequence("Return"), QKeySequence("Enter")])
         self.accept_action.triggered.connect(self._accept)
@@ -134,6 +159,8 @@ class MainWindow(QMainWindow):
             "&Cancel", QKeySequence("Escape"), self._cancel
         )
         selection.insertAction(self.remove_action, self.accept_action)
+        self.controls.dilate.setDefaultAction(self.dilate_action)
+        self.controls.erode.setDefaultAction(self.erode_action)
         self.controls.accept.setDefaultAction(self.accept_action)
         self.controls.remove.setDefaultAction(self.remove_action)
         self.controls.cancel.setDefaultAction(self.cancel_action)
@@ -184,6 +211,12 @@ class MainWindow(QMainWindow):
         self.camera.frame_ready.connect(self._show_live_frame)
         self.camera.failed.connect(self._camera_failed)
         self.image.pixel_clicked.connect(self._select_pixel)
+        self.image.roi_selected.connect(self._select_roi)
+        self.image.calibration_anchor_set.connect(self._prompt_calibration_endpoint)
+        self.image.calibration_line_measured.connect(self._enter_calibration_length)
+        self.controls.selection_tool.currentIndexChanged.connect(
+            self._update_selection_tool
+        )
         self.controls.brightness.valueChanged.connect(self._render_image)
         self.controls.contrast.valueChanged.connect(self._render_image)
         self.controls.scale.valueChanged.connect(self._update_totals)
@@ -307,6 +340,7 @@ class MainWindow(QMainWindow):
     def _set_still(self, rgb: NDArray[np.uint8], name: str) -> None:
         self._preview_timer.stop()
         self._stop_live()
+        self.image.clear_image()
         self._frame = rgb
         self.measurement = Measurement(rgb)
         self.histograms.set_counts(channel_histograms(rgb, self.measurement.grey))
@@ -316,7 +350,9 @@ class MainWindow(QMainWindow):
         self._refresh_selection()
         self.save_action.setEnabled(True)
         self.copy_action.setEnabled(True)
-        self.statusBar().showMessage("Click a film pixel to start a selection.", 5000)
+        self.statusBar().showMessage(
+            "Choose a point or draw an ROI to start a selection.", 5000
+        )
 
     def _save_image(self) -> None:
         if self.measurement is None:
@@ -347,10 +383,54 @@ class MainWindow(QMainWindow):
             rgb = table[rgb]
         self.image.show_rgb(rgb, fit=fit)
 
+    def _begin_calibration(self) -> None:
+        self.image.begin_calibration()
+        self.image.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.statusBar().showMessage("Click the start of the feature. Esc cancels.")
+        self._sync_preview()
+
+    def _prompt_calibration_endpoint(self) -> None:
+        self.statusBar().showMessage("Click the other end of the feature. Esc cancels.")
+
+    def _enter_calibration_length(self, pixel_length: float) -> None:
+        model = self.measurement
+        scale = self.controls.scale
+        limits = (10 ** -scale.decimals(), scale.maximum())
+        dialog = LinearCalibrationDialog(pixel_length, limits, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+
+        def finish(result: int) -> None:
+            if self.measurement is not model:
+                return
+            self._end_calibration()
+            if result == QDialog.DialogCode.Accepted:
+                scale.setValue(dialog.pixels_per_micron)
+                self.statusBar().showMessage(
+                    f"Scale set to {scale.value():,.6g} px/µm.", 5000
+                )
+
+        dialog.finished.connect(finish)
+        dialog.open()
+
+    def _end_calibration(self) -> None:
+        self.image.end_calibration()
+        self.statusBar().clearMessage()
+        self._sync_preview()
+
     def _select_pixel(self, x: int, y: int) -> None:
         if model := self.measurement:
             self._preview_timer.stop()
             model.select((x, y))
+            self._refresh_selection()
+
+    def _select_roi(self, roi: ROI) -> None:
+        if model := self.measurement:
+            if model.select_roi(roi) is None:
+                self.statusBar().showMessage(
+                    "The ROI contains no unselected pixels.", 5000
+                )
+                return
+            self._preview_timer.stop()
             self._refresh_selection()
 
     def _queue_preview(self) -> None:
@@ -364,35 +444,59 @@ class MainWindow(QMainWindow):
 
     def _refresh_selection(self) -> None:
         model = self.measurement
-        if model is not None and model.draft is not None:
-            self.histograms.show_selection(
-                model.draft.bounds, model.values_at(model.draft.seed)
-            )
+        draft = model.draft if model is not None else None
+        self.histograms.show_sample(draft.sample_counts if draft is not None else None)
+        if draft is not None:
+            self.histograms.show_selection(draft.bounds, model.values_at(draft.seed))
         else:
             self.histograms.clear_selection()
-        self._sync_preview()
+        self._update_selection_tool()
         self._update_totals()
+
+    def _update_selection_tool(self) -> None:
+        enabled = self.measurement is not None
+        self.image.set_roi_shape(
+            self.controls.selection_tool.currentData() if enabled else None
+        )
+        self._sync_preview()
 
     def _sync_preview(self) -> None:
         model = self.measurement
         draft = model.draft if model is not None else None
         count = int(np.count_nonzero(draft.mask)) if draft is not None else 0
-        self.accept_action.setEnabled(bool(count))
-        self.remove_action.setEnabled(draft is not None)
-        self.cancel_action.setEnabled(draft is not None)
+        drawing_line = self.image.calibrating
+        can_modify_preview = bool(count) and not drawing_line
+        self.calibrate_action.setEnabled(model is not None and not drawing_line)
+        self.controls.selection_tool.setEnabled(model is not None and not drawing_line)
+        self.accept_action.setEnabled(can_modify_preview)
+        self.dilate_action.setEnabled(can_modify_preview)
+        self.erode_action.setEnabled(can_modify_preview)
+        self.remove_action.setEnabled(draft is not None and not drawing_line)
+        self.cancel_action.setEnabled(draft is not None or drawing_line)
         self.copy_overlay_action.setEnabled(
             model is not None and bool(count or model.regions)
         )
         if draft is not None:
             hint = "Drag the histogram edges to adjust the match."
             if not count:
-                hint = "Include the seed marker in all four ranges."
+                hint = "Adjust the histogram ranges or choose a new seed."
             self.controls.preview.setText(f"{count:,} px in preview\n{hint}")
         elif self._live:
             self.controls.preview.setText("Capture a frame to measure.")
+        elif (
+            model is not None and self.controls.selection_tool.currentData() is not None
+        ):
+            self.controls.preview.setText("Drag over a representative patch of film.")
         else:
             self.controls.preview.setText("Select a film pixel to begin.")
         self.image.show_regions(model)
+
+    def _morph_preview(self, *, dilate: bool) -> None:
+        if model := self.measurement:
+            self._preview_timer.stop()
+            model.update_bounds(self.histograms.bounds())
+            model.morph_preview(dilate=dilate)
+            self._sync_preview()
 
     def _accept(self) -> None:
         if model := self.measurement:
@@ -410,6 +514,9 @@ class MainWindow(QMainWindow):
             self._refresh_selection()
 
     def _cancel(self) -> None:
+        if self.image.calibrating:
+            self._end_calibration()
+            return
         if model := self.measurement:
             self._preview_timer.stop()
             model.draft = None

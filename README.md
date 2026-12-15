@@ -33,18 +33,35 @@ display adjustments for that image.
 1. Choose a folder in **Saved images** and select an image, or choose a camera,
    start the live feed, and click **Capture frame**. **File → Save image as PNG**
    saves the frozen image for later use.
-2. Enter the calibration in **Scale** in pixels per micrometre. Use the scale
-   for the current magnification and image size. For example, a 50 µm feature
-   spanning 250 image pixels gives a scale of 5 px/µm.
-3. Click a representative film pixel. The white lines mark its intensities in
-   the red, green, blue, and greyscale histograms. Drag either edge of a shaded
-   range to change its limits. The amber overlay previews pixels satisfying all
-   four ranges and connected to the seed through shared pixel edges.
-4. Press **Enter** to accept the preview. Accepted regions appear in teal. Click
-   elsewhere to add a region. Pixels in accepted regions are excluded from new
-   matches, including from the paths used to connect pixels to the seed.
-5. Click an accepted region to edit its original seed's ranges. Press **Enter**
-   to commit the edit, **Esc** to cancel it, or **Delete** to remove the region.
+2. Choose **Calibrate → From Linear Feature**, click both ends of a feature of
+   known length, and enter that length in micrometres. The result fills **Scale**
+   and updates the accepted area. You can also enter **Scale** directly in
+   pixels per micrometre. A 50 µm feature spanning 250 image pixels gives
+   5 px/µm. Use a feature measured at the current magnification and image size.
+3. Under **Selection → Tool**, choose **Point** and click a representative film
+   pixel, or choose **Rectangle ROI** or **Ellipse ROI** and drag over a patch of
+   film. The ROI histograms show the unselected pixels in the sample. The initial
+   bands trim 5% from each tail of each channel, rounded down to whole pixels.
+   The seed is the matching sample pixel nearest the ROI's geometric centre of
+   mass.
+4. The white lines mark the seed's intensities in the red, green, blue, and
+   greyscale histograms. Drag either edge of a shaded range to change its limits.
+   The cursor shows whether the drag moves the whole band or resizes one edge.
+   The amber overlay previews pixels satisfying all four ranges and connected to
+   the seed through shared pixel edges, including matches beyond the ROI.
+5. Press **Enter** to accept the preview. Accepted regions appear in teal. Click
+   or draw elsewhere to add another region. Pixels in accepted regions are
+   excluded from new matches, including from the paths used to connect pixels
+   to the seed.
+6. Use **Point** to click an accepted region and edit its original seed's ranges.
+   Press **Enter** to commit the edit, **Esc** to cancel it, or **Delete** to remove
+   the region.
+
+Before accepting, press `+` to dilate or `-` to erode the preview by one pixel
+along shared edges. To close small holes, apply as many dilations as needed,
+then apply the same number of erosions to bring the outside edge back in. This
+can also smooth narrow concavities. Changing a histogram range recomputes the
+preview from the seed and the new ranges.
 
 **Accepted area** sums all committed pixels and divides by the square of the
 scale to report µm². Brightness and contrast affect the display. Selection and

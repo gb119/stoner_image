@@ -1,6 +1,7 @@
 """Connected pixel selection and calibrated area in image coordinates."""
 
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -8,6 +9,37 @@ from scipy import ndimage
 
 type Pixel = tuple[int, int]  # x, y
 type Bounds = tuple[tuple[int, int], ...]  # R, G, B, greyscale
+type HistogramCounts = tuple[NDArray[np.intp], ...]
+type ROIShape = Literal["rectangle", "ellipse"]
+
+
+@dataclass(frozen=True, slots=True)
+class ROI:
+    """A shape in image coordinates, with exclusive right and bottom edges."""
+
+    shape: ROIShape
+    left: int
+    top: int
+    right: int
+    bottom: int
+
+    @classmethod
+    def between(cls, shape: ROIShape, first: Pixel, last: Pixel) -> "ROI":
+        """Enclose both endpoint pixels, regardless of drag direction."""
+        left, right = sorted((first[0], last[0]))
+        top, bottom = sorted((first[1], last[1]))
+        return cls(shape, left, top, right + 1, bottom + 1)
+
+    def pixel_mask(self, rows: slice, columns: slice) -> NDArray[np.bool_]:
+        """Mark the pixel centres inside this ROI in the given image crop."""
+        if self.shape == "rectangle":
+            return np.ones(
+                (rows.stop - rows.start, columns.stop - columns.start), dtype=bool
+            )
+        y, x = np.ogrid[rows.start : rows.stop, columns.start : columns.stop]
+        normalized_x = (2 * x + 1 - self.left - self.right) / (self.right - self.left)
+        normalized_y = (2 * y + 1 - self.top - self.bottom) / (self.bottom - self.top)
+        return normalized_x**2 + normalized_y**2 <= 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +59,8 @@ class Draft:
     bounds: Bounds
     mask: NDArray[np.bool_]
     region_id: int = 0
+    roi: ROI | None = None
+    sample_counts: HistogramCounts | None = None
 
 
 def greyscale(rgb: NDArray[np.uint8]) -> NDArray[np.uint8]:
@@ -37,10 +71,36 @@ def greyscale(rgb: NDArray[np.uint8]) -> NDArray[np.uint8]:
 
 def channel_histograms(
     rgb: NDArray[np.uint8], grey: NDArray[np.uint8]
-) -> tuple[NDArray[np.intp], ...]:
+) -> HistogramCounts:
     """Count pixels at each of the 256 intensities in each channel."""
     channels = (*np.moveaxis(rgb, -1, 0), grey)
     return tuple(np.bincount(channel.ravel(), minlength=256) for channel in channels)
+
+
+def _sample_bounds(counts: HistogramCounts, sample_size: int) -> Bounds:
+    """Use observed values after trimming 5% of the sample from each tail."""
+    trim = sample_size // 20
+    ranks = [trim + 1, sample_size - trim]
+    return tuple(
+        tuple(map(int, np.searchsorted(histogram.cumsum(), ranks)))
+        for histogram in counts
+    )
+
+
+def _limit_matches(
+    eligible: NDArray[np.bool_],
+    rgb: NDArray[np.uint8],
+    grey: NDArray[np.uint8],
+    bounds: Bounds,
+) -> None:
+    """Remove pixels outside any channel's acceptance band."""
+    for channel, (lower, upper) in zip(
+        (*np.moveaxis(rgb, -1, 0), grey), bounds, strict=True
+    ):
+        if lower > 0:
+            eligible &= channel >= lower
+        if upper < 255:
+            eligible &= channel <= upper
 
 
 class Measurement:
@@ -85,22 +145,52 @@ class Measurement:
             self.update_bounds(bounds)
         return self.draft
 
+    def select_roi(self, roi: ROI) -> Draft | None:
+        """Sample unclaimed ROI pixels and seed the match near its geometric centroid."""
+        height, width = self.owners.shape
+        left, right = max(0, roi.left), min(width, roi.right)
+        top, bottom = max(0, roi.top), min(height, roi.bottom)
+        if left >= right or top >= bottom:
+            return None
+        rows, columns = slice(top, bottom), slice(left, right)
+        inside = roi.pixel_mask(rows, columns)
+        available = inside & (self.owners[rows, columns] == 0)
+        sample_size = int(np.count_nonzero(available))
+        if not sample_size:
+            return None
+
+        rgb, grey = self.rgb[rows, columns], self.grey[rows, columns]
+        counts = channel_histograms(rgb[available], grey[available])
+        bounds = _sample_bounds(counts, sample_size)
+        eligible = available.copy()
+        _limit_matches(eligible, rgb, grey, bounds)
+        center_y, center_x = ndimage.center_of_mass(inside)
+        x, y = round(center_x), round(center_y)
+        if not eligible[y, x]:
+            candidates_y, candidates_x = np.nonzero(eligible)
+            nearest = np.argmin(
+                (candidates_y - center_y) ** 2 + (candidates_x - center_x) ** 2
+            )
+            x, y = int(candidates_x[nearest]), int(candidates_y[nearest])
+
+        self.draft = Draft(
+            (left + x, top + y),
+            bounds,
+            np.empty((0, 0), dtype=bool),
+            roi=roi,
+            sample_counts=counts,
+        )
+        self.update_bounds(bounds)
+        return self.draft
+
     def update_bounds(self, bounds: Bounds) -> None:
         """Preview the four-connected seed component within all channel ranges."""
         draft = self.draft
         if draft is None or (draft.mask.size and bounds == draft.bounds):
             return
         draft.bounds = bounds
-        eligible = self.owners == 0
-        if draft.region_id:
-            eligible |= self.owners == draft.region_id
-        for channel, (lower, upper) in zip(
-            (*np.moveaxis(self.rgb, -1, 0), self.grey), bounds, strict=True
-        ):
-            if lower > 0:
-                eligible &= channel >= lower
-            if upper < 255:
-                eligible &= channel <= upper
+        eligible = self._available_pixels(draft.region_id)
+        _limit_matches(eligible, self.rgb, self.grey, bounds)
 
         x, y = draft.seed
         seed = np.zeros_like(eligible)
@@ -109,6 +199,25 @@ class Measurement:
             draft.mask = ndimage.binary_propagation(seed, mask=eligible)
         else:
             draft.mask = seed
+
+    def morph_preview(self, *, dilate: bool) -> None:
+        """Grow or shrink the draft by one four-connected pixel."""
+        draft = self.draft
+        if draft is None or not draft.mask.any():
+            return
+        available = self._available_pixels(draft.region_id)
+        if dilate:
+            result = ndimage.binary_dilation(draft.mask)
+        else:
+            # Exclude locked neighbours and the image exterior from erosion.
+            result = ndimage.binary_erosion(draft.mask | ~available, border_value=1)
+        draft.mask = result & available
+
+    def _available_pixels(self, region_id: int) -> NDArray[np.bool_]:
+        available = self.owners == 0
+        if region_id:
+            available |= self.owners == region_id
+        return available
 
     def accept(self) -> bool:
         """Commit a nonempty preview and update the ownership map."""

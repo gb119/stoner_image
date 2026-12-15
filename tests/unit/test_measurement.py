@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from stoner_image.measurement import Measurement, channel_histograms, greyscale
+from stoner_image.measurement import ROI, Measurement, channel_histograms, greyscale
 
 FULL = ((0, 255),) * 4
 
@@ -56,6 +56,67 @@ def test_edit_and_remove_accepted_areas_without_overlap():
     model.remove()
     assert model.pixel_count == 2
     assert np.count_nonzero(model.owners) == 2
+
+
+def test_roi_trims_colour_outliers_and_seeds_near_the_geometric_centre():
+    rgb = np.full((9, 9, 3), 20, dtype=np.uint8)
+    rgb[1:8, 1:8] = (80, 120, 160)
+    rgb[4, 4] = (230, 220, 210)
+    model = Measurement(rgb)
+
+    draft = model.select_roi(ROI.between("rectangle", (2, 2), (6, 6)))
+
+    assert draft.bounds == ((80, 80), (120, 120), (160, 160), (113, 113))
+    assert draft.sample_counts[0][[80, 230]].tolist() == [24, 1]
+    assert draft.seed == (4, 3)
+    assert np.count_nonzero(draft.mask) == 48
+    assert draft.mask[1, 1]
+    assert not draft.mask[4, 4]
+
+
+def test_ellipse_excludes_outside_pixels_and_accepted_pixels_from_the_sample():
+    rgb = np.full((5, 5, 3), 40, dtype=np.uint8)
+    rgb[::4, ::4] = 220
+    rgb[2, 2] = 210
+    model = Measurement(rgb)
+    model.select((2, 2))
+    assert model.accept()
+    roi = ROI.between("ellipse", (4, 4), (0, 0))
+
+    draft = model.select_roi(roi)
+
+    assert draft.seed == (2, 1)
+    assert draft.bounds == ((40, 40),) * 4
+    assert draft.sample_counts[0].sum() == 20
+    assert np.count_nonzero(draft.mask) == 20
+    assert model.accept()
+    previous = model.select((0, 0))
+    assert model.select_roi(roi) is None
+    assert model.draft is previous
+
+
+def test_morphology_preserves_other_regions_and_closes_holes_at_fixed_edges():
+    rgb = np.full((5, 5, 3), 90, dtype=np.uint8)
+    rgb[:, 0] = 160
+    rgb[2, 2] = 20
+    model = Measurement(rgb)
+    model.select((0, 0))
+    assert model.accept()
+    draft = model.select((1, 0))
+    assert np.count_nonzero(draft.mask) == 19
+
+    model.morph_preview(dilate=True)
+    assert not draft.mask[:, 0].any()
+    model.morph_preview(dilate=False)
+    assert draft.mask[:, 1:].all()
+    assert model.pixel_count == 5
+
+    model.update_bounds(draft.bounds)
+    assert draft.mask[2, 2]
+    model.update_bounds(((89, 91),) * 3 + ((0, 255),))
+    assert not draft.mask[2, 2]
+    assert model.accept()
+    assert model.pixel_count == 24
 
 
 if __name__ == "__main__":

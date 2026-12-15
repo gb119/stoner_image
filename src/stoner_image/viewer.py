@@ -1,32 +1,59 @@
 """PyQtGraph image, overlays, and interactive colour histograms."""
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pyqtgraph as pg
 from numpy.typing import NDArray
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PyQt6.QtCore import QEvent, QLineF, QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtGui import QMouseEvent, QPainterPath
+from PyQt6.QtWidgets import (
+    QGraphicsLineItem,
+    QGraphicsPathItem,
+    QLabel,
+    QVBoxLayout,
+    QWidget,
+)
 
-from .measurement import Bounds, Measurement
+from .measurement import ROI, Bounds, HistogramCounts, Measurement, Pixel, ROIShape
 
 
 class ImageView(pg.GraphicsLayoutWidget):
-    """Display RGB data using image coordinates and emit pixel clicks."""
+    """Display RGB data and emit point or ROI selections in image coordinates."""
 
     pixel_clicked = pyqtSignal(int, int)
+    roi_selected = pyqtSignal(object)
+    calibration_anchor_set = pyqtSignal()
+    calibration_line_measured = pyqtSignal(float)
 
     def __init__(self) -> None:
         super().__init__()
         self._view = self.addViewBox(lockAspect=True, invertY=True, enableMenu=False)
         self._image = pg.ImageItem(axisOrder="row-major")
         self._overlay = pg.ImageItem(axisOrder="row-major")
+        self._roi_outline = QGraphicsPathItem()
+        self._roi_outline.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self._roi_outline.setPen(
+            pg.mkPen("#65dcff", width=2, style=Qt.PenStyle.DashLine, cosmetic=True)
+        )
+        self._roi_shape: ROIShape | None = None
+        self._roi_start: Pixel | None = None
+        self._draft_roi: ROI | None = None
+        self._calibrating = False
+        self._calibration_start: QPointF | None = None
+        self._calibration_line = QGraphicsLineItem()
+        self._calibration_line.setPen(pg.mkPen("#ff71d4", width=2, cosmetic=True))
+        self._calibration_line.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self._calibration_line.hide()
         self._seed = pg.ScatterPlotItem(
             symbol="+", size=17, pen=pg.mkPen("white", width=2), brush=None
         )
         self._view.addItem(self._image)
         self._view.addItem(self._overlay)
+        self._view.addItem(self._roi_outline, ignoreBounds=True)
         self._view.addItem(self._seed, ignoreBounds=True)
+        self._view.addItem(self._calibration_line, ignoreBounds=True)
         self.scene().sigMouseClicked.connect(self._on_click)
 
     def set_dark_mode(self, dark: bool) -> None:
@@ -42,6 +69,8 @@ class ImageView(pg.GraphicsLayoutWidget):
             self._view.setRange(rect=self._image.boundingRect(), padding=0.025)
 
     def clear_image(self) -> None:
+        self._roi_start = None
+        self.end_calibration()
         self._image.clear()
         self.show_regions(None)
 
@@ -59,11 +88,14 @@ class ImageView(pg.GraphicsLayoutWidget):
 
     def show_regions(self, measurement: Measurement | None) -> None:
         self._seed.clear()
+        draft = measurement.draft if measurement is not None else None
+        self._draft_roi = draft.roi if draft is not None else None
+        if self._roi_start is None:
+            self._draw_roi(self._draft_roi)
         if measurement is None or not (measurement.regions or measurement.draft):
             self._overlay.clear()
             return
 
-        draft = measurement.draft
         accepted = measurement.owners != 0
         overlay = np.zeros((*accepted.shape, 4), dtype=np.uint8)
         if draft is not None and draft.region_id:
@@ -75,17 +107,135 @@ class ImageView(pg.GraphicsLayoutWidget):
             self._seed.setData([x + 0.5], [y + 0.5])
         self._overlay.setImage(overlay, autoLevels=False, levels=None)
 
+    def set_roi_shape(self, shape: ROIShape | None) -> None:
+        """Choose the ROI tool, with None selecting the point tool."""
+        if shape == self._roi_shape:
+            return
+        self._roi_shape = shape
+        self._roi_start = None
+        self._draw_roi(self._draft_roi)
+        self._update_tool_cursor()
+
+    @property
+    def calibrating(self) -> bool:
+        return self._calibrating
+
+    def begin_calibration(self) -> None:
+        """Arm the two-click line tool while preserving the selection preview."""
+        self._calibrating = True
+        self._calibration_start = None
+        self._calibration_line.hide()
+        self._roi_start = None
+        self._draw_roi(self._draft_roi)
+        self._update_tool_cursor()
+
+    def end_calibration(self) -> None:
+        self._calibrating = False
+        self._calibration_start = None
+        self._calibration_line.hide()
+        self._update_tool_cursor()
+
+    def _update_tool_cursor(self) -> None:
+        if self._calibrating or self._roi_shape is not None:
+            self.viewport().setCursor(Qt.CursorShape.CrossCursor)
+        else:
+            self.viewport().unsetCursor()
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if (
+            not self._calibrating
+            and self._roi_shape is not None
+            and event.button() == Qt.MouseButton.LeftButton
+        ):
+            scene_pos = self.mapToScene(event.position().toPoint())
+            if self._view.sceneBoundingRect().contains(scene_pos):
+                self._roi_start = self._pixel_at(scene_pos)
+                if self._roi_start is not None:
+                    self.setFocus(Qt.FocusReason.MouseFocusReason)
+                    event.accept()
+                    return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._calibration_start is not None:
+            scene_pos = self.mapToScene(event.position().toPoint())
+            point = self._image.mapFromScene(scene_pos)
+            if self._image.boundingRect().contains(point):
+                self._calibration_line.setLine(QLineF(self._calibration_start, point))
+        if self._roi_start is not None:
+            self._draw_roi(self._roi_at(event))
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._roi_start is not None and event.button() == Qt.MouseButton.LeftButton:
+            roi = self._roi_at(event)
+            self._roi_start = None
+            self._draw_roi(self._draft_roi)
+            if roi is not None:
+                self.roi_selected.emit(roi)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def _roi_at(self, event: QMouseEvent) -> ROI | None:
+        scene_pos = self.mapToScene(event.position().toPoint())
+        last = self._pixel_at(scene_pos, clamp=True)
+        first, shape = self._roi_start, self._roi_shape
+        if first is None or last is None or shape is None or first == last:
+            return None
+        return ROI.between(shape, first, last)
+
+    def _draw_roi(self, roi: ROI | None) -> None:
+        path = QPainterPath()
+        if roi is not None:
+            rect = QRectF(roi.left, roi.top, roi.right - roi.left, roi.bottom - roi.top)
+            if roi.shape == "ellipse":
+                path.addEllipse(rect)
+            else:
+                path.addRect(rect)
+        self._roi_outline.setPath(path)
+
+    def _pixel_at(self, scene_pos: QPointF, *, clamp: bool = False) -> Pixel | None:
+        if self._image.image is None:
+            return None
+        point = self._image.mapFromScene(scene_pos)
+        x, y = math.floor(point.x()), math.floor(point.y())
+        height, width = self._image.image.shape[:2]
+        if clamp:
+            return min(max(x, 0), width - 1), min(max(y, 0), height - 1)
+        if 0 <= x < width and 0 <= y < height:
+            return x, y
+        return None
+
     def _on_click(self, event) -> None:
-        if event.button() != Qt.MouseButton.LeftButton or self._image.image is None:
+        if event.button() != Qt.MouseButton.LeftButton:
             return
         scene_pos = event.scenePos()
         if not self._view.sceneBoundingRect().contains(scene_pos):
             return
-        point = self._image.mapFromScene(scene_pos)
-        x, y = math.floor(point.x()), math.floor(point.y())
-        height, width = self._image.image.shape[:2]
-        if 0 <= x < width and 0 <= y < height:
-            self.pixel_clicked.emit(x, y)
+        pixel = self._pixel_at(scene_pos)
+        if pixel is None:
+            return
+        if self._calibrating:
+            self._click_calibration_point(self._image.mapFromScene(scene_pos))
+        elif self._roi_shape is None:
+            self.pixel_clicked.emit(*pixel)
+
+    def _click_calibration_point(self, point: QPointF) -> None:
+        if self._calibration_start is None:
+            self._calibration_start = point
+            self._calibration_line.setLine(QLineF(point, point))
+            self._calibration_line.show()
+            self.calibration_anchor_set.emit()
+            return
+        line = QLineF(self._calibration_start, point)
+        if not line.isNull():
+            self._calibration_line.setLine(line)
+            self._calibration_start = None
+            self._calibrating = False
+            self.calibration_line_measured.emit(line.length())
 
 
 class ChannelHistograms(QWidget):
@@ -97,14 +247,17 @@ class ChannelHistograms(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self._plots = pg.GraphicsLayoutWidget()
+        self._plots.viewport().installEventFilter(self)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addWidget(QLabel("Colour histograms"))
+        self._caption = QLabel("Colour histograms")
+        layout.addWidget(self._caption)
         layout.addWidget(self._plots)
         self._curves: list[pg.PlotDataItem] = []
         self._channels: list[pg.PlotItem] = []
         self._ranges: list[pg.LinearRegionItem] = []
         self._markers: list[pg.InfiniteLine] = []
+        self._image_counts: HistogramCounts | None = None
         self._setting_ranges = False
         for row in range(len(self.CHANNELS)):
             self._add_channel(row)
@@ -163,13 +316,29 @@ class ChannelHistograms(QWidget):
                 line.setPen(colour)
             marker.setPen("white" if dark else "#132032", width=1)
 
-    def set_counts(self, counts: tuple[NDArray[np.intp], ...]) -> None:
-        for curve, values in zip(self._curves, counts, strict=True):
-            curve.setData(values)
+    def set_counts(self, counts: HistogramCounts) -> None:
+        self._image_counts = counts
+        self.show_sample(None)
 
     def clear_counts(self) -> None:
-        for curve in self._curves:
-            curve.clear()
+        self._image_counts = None
+        self.show_sample(None)
+
+    def show_sample(self, counts: HistogramCounts | None) -> None:
+        """Display the ROI sample for a draft, or return to the full image."""
+        if counts is None:
+            self._caption.setText("Colour histograms")
+            counts = self._image_counts
+        else:
+            self._caption.setText(
+                f"Colour histograms · ROI sample ({counts[0].sum():,} px)"
+            )
+        if counts is not None:
+            for curve, values in zip(self._curves, counts, strict=True):
+                curve.setData(values)
+        else:
+            for curve in self._curves:
+                curve.clear()
 
     def show_selection(self, bounds: Bounds, values: tuple[int, ...]) -> None:
         self._setting_ranges = True
@@ -185,6 +354,38 @@ class ChannelHistograms(QWidget):
     def clear_selection(self) -> None:
         for item in (*self._ranges, *self._markers):
             item.hide()
+        self._plots.viewport().unsetCursor()
+
+    def _update_hover_cursor(self, event: QMouseEvent) -> None:
+        """Use PyQtGraph's drag hit order even when it throttles hover events."""
+        scene_pos = self._plots.mapToScene(event.position().toPoint())
+        hit = SimpleNamespace(scenePos=lambda: scene_pos)
+        items = self._plots.scene().itemsNearEvent(hit, hoverable=True)
+        viewport = self._plots.viewport()
+        for item in items:
+            if (
+                isinstance(item, (pg.InfiniteLine, pg.LinearRegionItem))
+                and item.movable
+            ):
+                cursor = (
+                    Qt.CursorShape.SizeHorCursor
+                    if isinstance(item, pg.InfiniteLine)
+                    else Qt.CursorShape.OpenHandCursor
+                )
+                viewport.setCursor(cursor)
+                return
+        viewport.unsetCursor()
+
+    def eventFilter(self, watched, event: QEvent) -> bool:
+        if watched is self._plots.viewport():
+            if event.type() == QEvent.Type.Leave:
+                watched.unsetCursor()
+            elif (
+                event.type() in (QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease)
+                and not event.buttons() & Qt.MouseButton.LeftButton
+            ):
+                self._update_hover_cursor(event)
+        return super().eventFilter(watched, event)
 
     def bounds(self) -> Bounds:
         return tuple(tuple(map(round, item.getRegion())) for item in self._ranges)

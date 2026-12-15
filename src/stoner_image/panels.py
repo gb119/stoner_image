@@ -7,6 +7,8 @@ from PyQt6.QtGui import QFileSystemModel, QImageReader
 from PyQt6.QtMultimedia import QCameraDevice
 from PyQt6.QtWidgets import (
     QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -133,6 +135,57 @@ class SourcePanel(QWidget):
             self.image_chosen.emit(self.file_model.filePath(index))
 
 
+class LinearCalibrationDialog(QDialog):
+    """Convert a measured image length to a scale using a known length."""
+
+    def __init__(
+        self, pixel_length: float, scale_range: tuple[float, float], parent: QWidget
+    ) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Calibrate from Linear Feature")
+        self._pixel_length = pixel_length
+        self._scale_range = scale_range
+        self.length = QDoubleSpinBox()
+        self.length.setDecimals(6)
+        self.length.setRange(0, pixel_length / scale_range[0])
+        self.length.setSuffix(" µm")
+        self.length.setSpecialValueText("Enter length")
+        self._scale_label = QLabel()
+        self._scale_label.setWordWrap(True)
+        self.buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        self.length.valueChanged.connect(self._update_scale)
+        form = QFormLayout()
+        form.addRow("Image length", QLabel(f"{pixel_length:,.6g} px"))
+        form.addRow("&Known length", self.length)
+        form.addRow("Calculated scale", self._scale_label)
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(self.buttons)
+        self.length.setFocus()
+        self._update_scale()
+
+    @property
+    def pixels_per_micron(self) -> float:
+        length = self.length.value()
+        return self._pixel_length / length if length else 0
+
+    def _update_scale(self) -> None:
+        scale = self.pixels_per_micron
+        low, high = self._scale_range
+        valid = low <= scale <= high
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(valid)
+        if valid:
+            self._scale_label.setText(f"{scale:,.6g} px/µm")
+        elif scale:
+            self._scale_label.setText("Use a length within the scale widget’s range.")
+        else:
+            self._scale_label.clear()
+
+
 class ControlsPanel(QWidget):
     """Control the display and show the accepted measurements."""
 
@@ -151,8 +204,19 @@ class ControlsPanel(QWidget):
         self.pixels = QLabel("0 px")
         self.area = QLabel("Set a scale to calculate area")
         self.area.setWordWrap(True)
+        self.selection_tool = QComboBox()
+        self.selection_tool.setAccessibleName("Selection tool")
+        self.selection_tool.addItem("Point")
+        self.selection_tool.addItem("Rectangle ROI", "rectangle")
+        self.selection_tool.addItem("Ellipse ROI", "ellipse")
         self.preview = QLabel("Select a film pixel to begin.")
         self.preview.setWordWrap(True)
+        self.dilate = QToolButton()
+        self.erode = QToolButton()
+        morphology = QHBoxLayout()
+        morphology.addWidget(self.dilate)
+        morphology.addWidget(self.erode)
+        morphology.addStretch()
         self.accept = QToolButton()
         self.remove = QToolButton()
         self.cancel = QToolButton()
@@ -172,7 +236,11 @@ class ControlsPanel(QWidget):
         QFormLayout(calibration).addRow("&Scale", self.scale)
         selection = QGroupBox("Selection")
         selection_layout = QVBoxLayout(selection)
+        tool_layout = QFormLayout()
+        tool_layout.addRow("&Tool", self.selection_tool)
+        selection_layout.addLayout(tool_layout)
         selection_layout.addWidget(self.preview)
+        selection_layout.addLayout(morphology)
         selection_layout.addLayout(buttons)
         measurement = QGroupBox("Accepted area")
         measurement_layout = QVBoxLayout(measurement)
