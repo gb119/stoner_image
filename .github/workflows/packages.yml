@@ -49,13 +49,14 @@ jobs:
       - uses: conda-incubator/setup-miniconda@fc2d68f6413eb2d87b895e92f8584b5b94a10167
         with:
           miniforge-version: latest
-          python-version: "3.13"
-          activate-environment: conda-packaging
+          activate-environment: base
           channels: conda-forge
           channel-priority: strict
           conda-build-version: "*"
       - name: Build and test the Conda package
-        run: conda-build conda-recipe --override-channels -c conda-forge --no-anaconda-upload --package-format 2 --output-folder conda-dist
+        run: |
+          $conda = Join-Path $env:CONDA 'Scripts\conda.exe'
+          & $conda run --no-capture-output --name base conda-build conda-recipe --override-channels -c conda-forge --no-anaconda-upload --package-format 2 --output-folder conda-dist
       - uses: actions/upload-artifact@v4
         with:
           name: conda-package
