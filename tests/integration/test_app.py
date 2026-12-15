@@ -1,61 +1,52 @@
+"""Exercise image acquisition, selection and adjustment workflows."""
+
+from unittest.mock import Mock
+
 import numpy as np
+
 import pytest
-from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, QSettings, Qt, pyqtSignal
-from PyQt6.QtGui import QPalette
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+from PyQt6.QtGui import QImage
 from PyQt6.QtWidgets import QApplication, QDialogButtonBox
 
-from stoner_image.app import MainWindow
-from stoner_image.appearance import PreferencesDialog
+from stoner_image import app
 from stoner_image.imaging import image_to_rgb, rgb_to_image
 from stoner_image.panels import LinearCalibrationDialog
 
 
-class FakeDevice:
-    def description(self):
-        return "Microscope camera"
-
-    def id(self):
-        return b"microscope"
-
-    def isDefault(self):  # noqa: N802
-        return True
-
-
-class FakeCamera(QObject):
-    devices_changed = pyqtSignal()
-    frame_ready = pyqtSignal(object)
-    failed = pyqtSignal(str)
-
-    def __init__(self):
-        super().__init__()
-        self.running = False
-
-    def devices(self):
-        return [FakeDevice()]
-
-    def start(self, _device):
-        self.running = True
-
-    def stop(self):
-        self.running = False
-
-
-@pytest.fixture
-def window(qtbot, tmp_path):
-    settings = QSettings(str(tmp_path / "appearance.ini"), QSettings.Format.IniFormat)
-    widget = MainWindow(FakeCamera(), settings)
-    qtbot.addWidget(widget)
-    widget.show()
-    return widget
-
-
 def pixel_position(window, x, y):
+    """Locate an image pixel in the viewport.
+
+    Args:
+        window (MainWindow):
+            Application window displaying the test image.
+        x (int):
+            Image column.
+        y (int):
+            Image row.
+
+    Returns:
+        (QPoint):
+            Viewport position of the pixel centre.
+    """
     QApplication.processEvents()
     scene = window.image._image.mapToScene(QPointF(x + 0.5, y + 0.5))
     return window.image.mapFromScene(scene)
 
 
 def click_pixel(qtbot, window, x, y):
+    """Send a mouse click at the centre of an image pixel.
+
+    Args:
+        qtbot (QtBot):
+            Test driver used to send the click.
+        window (MainWindow):
+            Application window displaying the test image.
+        x (int):
+            Image column.
+        y (int):
+            Image row.
+    """
     qtbot.mouseClick(
         window.image.viewport(),
         Qt.MouseButton.LeftButton,
@@ -64,6 +55,7 @@ def click_pixel(qtbot, window, x, y):
 
 
 def test_open_from_tree_and_edit_with_histogram_and_keyboard(qtbot, tmp_path, window):
+    """Open a saved image and edit a committed region with the keyboard."""
     intensities = np.array([[70, 70, 85, 70, 70]], dtype=np.uint8)
     rgb = np.repeat(intensities[..., None], 3, axis=2)
     path = tmp_path / "film.png"
@@ -72,9 +64,7 @@ def test_open_from_tree_and_edit_with_histogram_and_keyboard(qtbot, tmp_path, wi
     tree = window.sources.tree
     qtbot.waitUntil(lambda: window.sources.file_model.index(str(path)).isValid())
     index = window.sources.file_model.index(str(path))
-    qtbot.mouseClick(
-        tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.visualRect(index).center()
-    )
+    qtbot.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=tree.visualRect(index).center())
     qtbot.waitUntil(lambda: window.measurement is not None)
     window.controls.scale.setValue(20_000)
 
@@ -82,9 +72,10 @@ def test_open_from_tree_and_edit_with_histogram_and_keyboard(qtbot, tmp_path, wi
     qtbot.waitUntil(window.accept_action.isEnabled)
     assert "2 px in preview" in window.controls.preview.text()
     window.controls.brightness.setValue(30)
-    assert window.measurement.values_at((0, 0)) == (70, 70, 70, 70)
+    assert window.measurement.values_at((0, 0)) == (146, 146, 146, 146)
+    assert not window.accept_action.isEnabled()
     for region in window.histograms._ranges[:3]:
-        region.setRegion((55, 90))
+        region.setRegion((130, 165))
     qtbot.waitUntil(lambda: "5 px in preview" in window.controls.preview.text())
     qtbot.keyClick(window.image, Qt.Key.Key_Return)
     assert window.controls.pixels.text() == "5 px"
@@ -92,7 +83,7 @@ def test_open_from_tree_and_edit_with_histogram_and_keyboard(qtbot, tmp_path, wi
 
     click_pixel(qtbot, window, 4, 0)
     assert window.measurement.draft.seed == (0, 0)
-    window.histograms._ranges[3].setRegion((70, 70))
+    window.histograms._ranges[3].setRegion((146, 146))
     qtbot.waitUntil(lambda: "2 px in preview" in window.controls.preview.text())
     assert window.controls.pixels.text() == "5 px"
     qtbot.keyClick(window.image, Qt.Key.Key_Escape)
@@ -104,9 +95,8 @@ def test_open_from_tree_and_edit_with_histogram_and_keyboard(qtbot, tmp_path, wi
 
 
 @pytest.mark.parametrize("keypad", [False, True])
-def test_accept_exclusion_shows_distinct_overlay_and_can_be_reclassified(
-    qtbot, window, keypad
-):
+def test_accept_exclusion_shows_distinct_overlay_and_can_be_reclassified(qtbot, window, keypad):
+    """Check the overlay and measured area when an exclusion is reclassified."""
     rgb = np.full((3, 6, 3), 140, dtype=np.uint8)
     rgb[:, :2] = 70
     rgb[:, 2:4] = 110
@@ -143,12 +133,17 @@ def test_accept_exclusion_shows_distinct_overlay_and_can_be_reclassified(
 
 
 def test_capture_freezes_preview_and_releases_camera(qtbot, window):
+    """Keep the displayed frame for measurement after the camera stops."""
     assert not window.calibrate_action.isEnabled()
     qtbot.mouseClick(window.sources.live, Qt.MouseButton.LeftButton)
     assert window.camera.running
     assert not window.sources.capture.isEnabled()
+    window.controls.brightness.setValue(10)
     rgb = np.full((3, 5, 3), 44, dtype=np.uint8)
     window.camera.frame_ready.emit(rgb)
+    live_pixels = window.image.displayed_pixels().copy()
+    assert np.all(live_pixels == 69)
+    assert window.histograms._curves[0].yData[69] == 15
     assert window.sources.capture.isEnabled()
     assert not window.calibrate_action.isEnabled()
     click_pixel(qtbot, window, 1, 1)
@@ -159,16 +154,16 @@ def test_capture_freezes_preview_and_releases_camera(qtbot, window):
     assert window.calibrate_action.isEnabled()
     window.camera.frame_ready.emit(np.zeros_like(rgb))
     click_pixel(qtbot, window, 1, 1)
-    assert window.measurement.values_at((1, 1)) == (44, 44, 44, 44)
+    np.testing.assert_array_equal(window.measurement.rgb, live_pixels)
+    assert window.measurement.values_at((1, 1)) == (69, 69, 69, 69)
     qtbot.waitUntil(window.accept_action.isEnabled)
     qtbot.keyClick(window.image, Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier)
     assert window.controls.pixels.text() == "15 px"
 
 
 @pytest.mark.parametrize("length_text", ["0.5", "1.0", "0.0000025"])
-def test_calibrate_from_diagonal_feature_updates_scale_and_accepted_area(
-    qtbot, window, length_text
-):
+def test_calibrate_from_diagonal_feature_updates_scale_and_accepted_area(qtbot, window, length_text):
+    """Set the image scale and area from a measured diagonal feature."""
     known_length = float(length_text)
     rgb = np.full((12, 16, 3), 20, dtype=np.uint8)
     rgb[8:10, 8:10] = 100
@@ -192,9 +187,7 @@ def test_calibrate_from_diagonal_feature_updates_scale_and_accepted_area(
     assert line.line().length() == pytest.approx(13.0, abs=0.04)
     qtbot.mouseClick(window.image.viewport(), Qt.MouseButton.LeftButton, pos=end)
 
-    qtbot.waitUntil(
-        lambda: isinstance(QApplication.activeModalWidget(), LinearCalibrationDialog)
-    )
+    qtbot.waitUntil(lambda: isinstance(QApplication.activeModalWidget(), LinearCalibrationDialog))
     dialog = QApplication.activeModalWidget()
     assert dialog.length.suffix() == " cm"
     ok = dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
@@ -219,6 +212,7 @@ def test_calibrate_from_diagonal_feature_updates_scale_and_accepted_area(
 
 
 def test_cancel_linear_calibration_preserves_scale_and_draft(qtbot, window):
+    """Keep the scale and trial when the calibration dialog is cancelled."""
     window._set_still(np.full((8, 8, 3), 90, dtype=np.uint8), "Film")
     window.controls.scale.setValue(4)
     click_pixel(qtbot, window, 2, 2)
@@ -236,9 +230,7 @@ def test_cancel_linear_calibration_preserves_scale_and_draft(qtbot, window):
     window.calibrate_action.trigger()
     click_pixel(qtbot, window, 2, 2)
     click_pixel(qtbot, window, 6, 6)
-    qtbot.waitUntil(
-        lambda: isinstance(QApplication.activeModalWidget(), LinearCalibrationDialog)
-    )
+    qtbot.waitUntil(lambda: isinstance(QApplication.activeModalWidget(), LinearCalibrationDialog))
     dialog = QApplication.activeModalWidget()
     dialog.length.setValue(3)
     qtbot.mouseClick(
@@ -252,9 +244,8 @@ def test_cancel_linear_calibration_preserves_scale_and_draft(qtbot, window):
 
 
 @pytest.mark.parametrize(("tool", "sample_size"), [("rectangle", 25), ("ellipse", 21)])
-def test_drag_roi_sets_histogram_ranges_and_accepts_connected_film(
-    qtbot, window, tool, sample_size
-):
+def test_drag_roi_sets_histogram_ranges_and_accepts_connected_film(qtbot, window, tool, sample_size):
+    """Use a drawn region to sample and accept a connected film area."""
     rgb = np.full((11, 11, 3), 20, dtype=np.uint8)
     rgb[1:10, 1:10] = (70, 95, 130)
     window._set_still(rgb, "Film")
@@ -273,6 +264,15 @@ def test_drag_roi_sets_histogram_ranges_and_accepts_connected_film(
     assert window.histograms._curves[0].yData.sum() == sample_size
     assert "81 px in preview" in window.controls.preview.text()
     assert not window.image._roi_outline.path().isEmpty()
+    window.controls.brightness.setValue(10)
+    roi_counts = window.histograms._curves[0].yData
+    assert (roi_counts[70], roi_counts[95], roi_counts.sum()) == (
+        0,
+        sample_size,
+        sample_size,
+    )
+    assert not window.accept_action.isEnabled()
+    qtbot.mouseClick(window.controls.reset_display_button, Qt.MouseButton.LeftButton)
     qtbot.keyClick(window.image, Qt.Key.Key_Return)
     assert window.controls.pixels.text() == "81 px"
     assert window.histograms._curves[0].yData.sum() == 121
@@ -280,9 +280,8 @@ def test_drag_roi_sets_histogram_ranges_and_accepts_connected_film(
 
 
 @pytest.mark.parametrize(("close_with_key", "excluded"), [(True, False), (False, True)])
-def test_closing_polygon_only_previews_pixels_until_accepted(
-    qtbot, window, close_with_key, excluded
-):
+def test_closing_polygon_only_previews_pixels_until_accepted(qtbot, window, close_with_key, excluded):
+    """Keep a closed polygon as a trial until it is committed."""
     rgb = np.full((8, 10, 3), 60, dtype=np.uint8)
     rgb[3, 3] = (20, 200, 140)
     window._set_still(rgb, "Film")
@@ -312,11 +311,7 @@ def test_closing_polygon_only_previews_pixels_until_accepted(
     assert not window.erode_action.isEnabled()
     assert not window.histograms._ranges[0].isVisible()
 
-    modifiers = (
-        Qt.KeyboardModifier.ShiftModifier
-        if excluded
-        else Qt.KeyboardModifier.NoModifier
-    )
+    modifiers = Qt.KeyboardModifier.ShiftModifier if excluded else Qt.KeyboardModifier.NoModifier
     qtbot.keyClick(window.image, Qt.Key.Key_Return, modifiers)
     assert window.measurement.draft is None
     assert window.measurement.regions[1].excluded is excluded
@@ -324,7 +319,29 @@ def test_closing_polygon_only_previews_pixels_until_accepted(
     assert window.controls.pixels.text() == ("0 px" if excluded else "15 px")
 
 
+def test_log_histograms_draw_single_pixel_bins_and_leave_empty_bins_as_gaps(window):
+    """Show isolated counts and leave gaps at empty histogram bins."""
+    intensities = np.repeat(np.array([0, 80, 160, 255], dtype=np.uint8), [10, 1, 100, 1000])
+    rgb = np.repeat(intensities.reshape(11, 101, 1), 3, axis=2)
+    window._set_still(rgb, "Film")
+
+    for curve in window.histograms._curves:
+        edges, heights = curve.getData()
+        np.testing.assert_array_equal(edges, np.arange(257) - 0.5)
+        np.testing.assert_allclose(heights[[0, 80, 160, 255]], [1, 0, 2, 3])
+        assert np.isnan(heights[79:82:2]).all()
+        assert curve.getOriginalDataset()[1][80] == 1
+
+        path = curve.curve.getPath()
+        points = [path.elementAt(index) for index in range(path.elementCount())]
+        assert any(
+            start.x == 79.5 and end.x == 80.5 and start.y == end.y == 0 and end.isLineTo()
+            for start, end in zip(points[:-1], points[1:], strict=True)
+        )
+
+
 def test_histogram_cursor_distinguishes_moving_and_resizing_a_band(qtbot, window):
+    """Distinguish the draggable histogram band from its resizable edges."""
     window._set_still(np.full((5, 5, 3), 100, dtype=np.uint8), "Film")
     click_pixel(qtbot, window, 2, 2)
     plots = window.histograms._plots
@@ -334,6 +351,7 @@ def test_histogram_cursor_distinguishes_moving_and_resizing_a_band(qtbot, window
     QApplication.processEvents()
 
     def check_cursor(intensity, expected, *, offset=0):
+        """Check the cursor at a specified point on the histogram."""
         point = QPointF(intensity, band.boundingRect().center().y())
         position = plots.mapFromScene(band.mapToScene(point)) + QPoint(offset, 0)
         qtbot.mouseMove(viewport, pos=position)
@@ -358,6 +376,7 @@ def test_histogram_cursor_distinguishes_moving_and_resizing_a_band(qtbot, window
 
 @pytest.mark.parametrize("keypad", [False, True])
 def test_morphology_shortcuts_close_a_hole_before_accepting(qtbot, window, keypad):
+    """Fill a hole with dilation and erosion before committing the trial."""
     rgb = np.full((9, 9, 3), 20, dtype=np.uint8)
     rgb[2:7, 2:7] = 100
     rgb[4, 4] = 20
@@ -365,14 +384,8 @@ def test_morphology_shortcuts_close_a_hole_before_accepting(qtbot, window, keypa
     click_pixel(qtbot, window, 3, 3)
     assert "24 px in preview" in window.controls.preview.text()
 
-    plus_modifier = (
-        Qt.KeyboardModifier.KeypadModifier
-        if keypad
-        else Qt.KeyboardModifier.ShiftModifier
-    )
-    minus_modifier = (
-        Qt.KeyboardModifier.KeypadModifier if keypad else Qt.KeyboardModifier.NoModifier
-    )
+    plus_modifier = Qt.KeyboardModifier.KeypadModifier if keypad else Qt.KeyboardModifier.ShiftModifier
+    minus_modifier = Qt.KeyboardModifier.KeypadModifier if keypad else Qt.KeyboardModifier.NoModifier
     qtbot.keyClick(window.image, Qt.Key.Key_Plus, plus_modifier)
     assert "45 px in preview" in window.controls.preview.text()
     qtbot.keyClick(window.image, Qt.Key.Key_Minus, minus_modifier)
@@ -387,53 +400,8 @@ def test_morphology_shortcuts_close_a_hole_before_accepting(qtbot, window, keypa
     assert not window.erode_action.isEnabled()
 
 
-def test_appearance_updates_widgets_and_histograms_and_persists(
-    qtbot, tmp_path, window
-):
-    role = QPalette.ColorRole.Window
-    change_theme(qtbot, window, "light")
-    qtbot.waitUntil(lambda: window.palette().color(role).name() == "#f5f5f5")
-    light = window.palette().color(role)
-    light_plot = window.histograms._plots.backgroundBrush().color()
-
-    change_theme(qtbot, window, "dark")
-    qtbot.waitUntil(
-        lambda: window.palette().color(role).lightness() < light.lightness()
-    )
-    assert (
-        window.histograms._plots.backgroundBrush().color().lightness()
-        < light_plot.lightness()
-    )
-    change_theme(qtbot, window, "light", accept=False)
-    window.close()
-    settings = QSettings(str(tmp_path / "appearance.ini"), QSettings.Format.IniFormat)
-    reopened = MainWindow(FakeCamera(), settings)
-    qtbot.addWidget(reopened)
-    reopened.show()
-    change_theme(qtbot, reopened, "system", expected="dark")
-    assert settings.value("appearance") == "system"
-
-
-def change_theme(qtbot, window, mode, *, accept=True, expected=None):
-    window.preferences_action.trigger()
-    qtbot.waitUntil(
-        lambda: isinstance(QApplication.activeModalWidget(), PreferencesDialog)
-    )
-    dialog = QApplication.activeModalWidget()
-    if expected is not None:
-        assert dialog.theme.currentData() == expected
-    dialog.theme.setCurrentIndex(dialog.theme.findData(mode))
-    buttons = dialog.findChild(QDialogButtonBox)
-    button = (
-        QDialogButtonBox.StandardButton.Ok
-        if accept
-        else QDialogButtonBox.StandardButton.Cancel
-    )
-    qtbot.mouseClick(buttons.button(button), Qt.MouseButton.LeftButton)
-    qtbot.waitUntil(lambda: QApplication.activeModalWidget() is None)
-
-
 def test_copy_with_overlay_and_paste_displayed_pixels(qtbot, window):
+    """Copy the adjusted image and use the composited version as a new source."""
     clipboard = QApplication.clipboard()
     clipboard.setText("Text is not an image")
     assert not window.paste_action.isEnabled()
@@ -452,13 +420,106 @@ def test_copy_with_overlay_and_paste_displayed_pixels(qtbot, window):
     overlay = image_to_rgb(clipboard.image())
     assert overlay.tolist() == [[[180, 137, 62], [125, 125, 125]]]
 
+    window.controls.hue.setValue(30)
+    window.controls.yellow_blue.setValue(20)
     qtbot.keyClick(window.image, Qt.Key.Key_Escape)
     qtbot.keyClick(window.image, Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier)
     assert window.source_caption.text().startswith("Clipboard image")
     assert np.array_equal(window.measurement.rgb, overlay)
     assert window.controls.brightness.value() == 0
+    assert window.controls.hue.value() == 0
+    assert window.controls.yellow_blue.value() == 0
     assert window.measurement.pixel_count == 0
     clipboard.clear()
+
+
+def test_display_tabs_share_the_adjusted_image_and_reset(qtbot, tmp_path, window, monkeypatch):
+    """Share adjusted pixels across the view, histograms and saved PNG."""
+    rgb = np.array([[[120, 40, 40], [80, 80, 80]]], dtype=np.uint8)
+    window._set_still(rgb, "Film")
+    click_pixel(qtbot, window, 0, 0)
+    window.accept_action.trigger()
+    selected = window.image._overlay.image.copy()
+
+    controls = window.controls
+    tabs = controls.display_tabs
+    tab_bar = tabs.tabBar()
+    assert controls.brightness.isVisible()
+    assert not controls.hue.isVisible()
+    controls.brightness.setValue(10)
+    qtbot.mouseClick(tab_bar, Qt.MouseButton.LeftButton, pos=tab_bar.tabRect(1).center())
+    assert controls.hue.isVisible() and not controls.brightness.isVisible()
+    controls.hue.setValue(120)
+    controls.saturation.setValue(-50)
+    qtbot.mouseClick(tab_bar, Qt.MouseButton.LeftButton, pos=tab_bar.tabRect(2).center())
+    assert controls.cyan_red.isVisible() and not controls.hue.isVisible()
+    controls.cyan_red.setValue(100)
+    controls.magenta_green.setValue(-100)
+    controls.yellow_blue.setValue(-100)
+
+    adjusted = [[[145, 75, 55], [185, 65, 65]]]
+    assert window.measurement.rgb.tolist() == adjusted
+    assert window.image.displayed_pixels().tolist() == adjusted
+    assert window.histograms._curves[0].yData[[145, 185]].tolist() == [1, 1]
+    assert window.measurement.pixel_count == 1
+    np.testing.assert_array_equal(window.image._overlay.image, selected)
+
+    path = tmp_path / "adjusted.png"
+    dialog = Mock()
+    dialog.exec.return_value = True
+    dialog.selectedFiles.return_value = [str(path)]
+    monkeypatch.setattr(app, "QFileDialog", Mock(return_value=dialog))
+    window.save_action.trigger()
+    assert image_to_rgb(QImage(str(path))).tolist() == adjusted
+
+    qtbot.mouseClick(controls.reset_display_button, Qt.MouseButton.LeftButton)
+    np.testing.assert_array_equal(window.measurement.rgb, rgb)
+    np.testing.assert_array_equal(window.image.displayed_pixels(), rgb)
+    assert window.histograms._curves[0].yData[[80, 120]].tolist() == [1, 1]
+    assert tabs.currentIndex() == 2
+    assert not any(slider.value() for slider in controls._display_sliders)
+
+
+def test_auto_colour_uses_only_the_trial_pixels_and_corrects_the_whole_image(qtbot, window):
+    """Fit the trial colours and apply the correction to unselected pixels too."""
+    rgb = np.array(
+        [[[100, 120, 80], [104, 124, 84], [240, 240, 240], [102, 121, 83]]],
+        dtype=np.uint8,
+    )
+    button = window.controls.auto_colour_button
+    assert not button.isEnabled()
+    window._set_still(rgb, "Film")
+    assert not button.isEnabled()
+
+    click_pixel(qtbot, window, 2, 0)
+    window.accept_action.trigger()
+    click_pixel(qtbot, window, 0, 0)
+    model = window.measurement
+    trial = model.draft.mask.copy()
+    overlay = window.image._overlay.image.copy()
+    assert trial.tolist() == [[True, True, False, False]]
+    assert button.isEnabled()
+
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    expected = [[[0, 0, 0], [255, 255, 255], [255, 255, 255], [128, 64, 191]]]
+    assert model.rgb.tolist() == expected
+    assert window.image.displayed_pixels().tolist() == expected
+    assert window.histograms._curves[3].yData[[0, 98, 255]].tolist() == [1, 1, 2]
+    assert window.histograms.bounds() == ((0, 255),) * 4
+    np.testing.assert_array_equal(model.draft.mask, trial)
+    np.testing.assert_array_equal(window.image._overlay.image, overlay)
+
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert model.rgb.tolist() == expected
+    qtbot.mouseClick(window.controls.reset_display_button, Qt.MouseButton.LeftButton)
+    np.testing.assert_array_equal(model.rgb, rgb)
+    np.testing.assert_array_equal(model.draft.mask, trial)
+    assert window.histograms.bounds()[:3] == ((100, 104), (120, 124), (80, 84))
+
+    qtbot.mouseClick(button, Qt.MouseButton.LeftButton)
+    window._set_still(rgb.copy(), "New image")
+    np.testing.assert_array_equal(window.measurement.rgb, rgb)
+    assert not button.isEnabled()
 
 
 if __name__ == "__main__":

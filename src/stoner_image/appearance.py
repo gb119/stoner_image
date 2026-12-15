@@ -1,12 +1,17 @@
-"""Palettes for the explicit light and dark appearance settings."""
+"""Configure appearance preferences for Stoner Image.
 
-from PyQt6.QtCore import Qt
+The module defines the preferences dialog, saved font sizes and the palettes
+used by the explicit light and dark themes.
+"""
+
+from PyQt6.QtCore import QSettings, Qt
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QLabel,
     QVBoxLayout,
     QWidget,
 )
@@ -16,12 +21,48 @@ THEME_MODES = {
     "light": Qt.ColorScheme.Light,
     "dark": Qt.ColorScheme.Dark,
 }
+FONT_SIZES = range(8, 33)
+
+
+def font_size_preference(settings: QSettings) -> int:
+    """Read the saved font size in points.
+
+    Args:
+        settings (QSettings):
+            Store from which to read the font size preference.
+
+    Returns:
+        (int):
+            The saved size, or zero for the system default or an invalid setting.
+    """
+    try:
+        size = settings.value("font_size", 0, type=int)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return size if size in FONT_SIZES else 0
 
 
 class PreferencesDialog(QDialog):
-    """Edit the application's theme preference."""
+    """Edit the application's theme and font size preferences.
 
-    def __init__(self, theme: str, parent: QWidget) -> None:
+    Args:
+        theme (str):
+            Initial theme, one of ``system``, ``light`` or ``dark``.
+        parent (QWidget):
+            Widget that owns the dialog.
+
+    Keyword Parameters:
+        font_size (int):
+            Initial size in points, or zero to follow the system font size.
+
+    Attributes:
+        theme (QComboBox):
+            Theme selector with the theme identifier stored as item data.
+        font_size (QComboBox):
+            Font size selector with the point size stored as item data.
+    """
+
+    def __init__(self, theme: str, parent: QWidget, *, font_size: int = 0) -> None:
         super().__init__(parent)
         self.setWindowTitle("Preferences")
         self.setMinimumWidth(360)
@@ -29,23 +70,39 @@ class PreferencesDialog(QDialog):
         for mode in THEME_MODES:
             self.theme.addItem(mode.capitalize(), mode)
         self.theme.setCurrentIndex(self.theme.findData(theme))
+        self.font_size = QComboBox()
+        self.font_size.addItem("System default", 0)
+        for size in FONT_SIZES:
+            self.font_size.addItem(f"{size} pt", size)
+        self.font_size.setCurrentIndex(self.font_size.findData(font_size))
+        restart_notice = QLabel("Restart Stoner Image to apply font size changes.")
+        restart_notice.setWordWrap(True)
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         form.addRow("&Theme", self.theme)
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
+        form.addRow("&Font size", self.font_size)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(12)
         layout.addLayout(form)
+        layout.addWidget(restart_notice)
         layout.addWidget(buttons)
 
 
 def application_palette(dark: bool) -> QPalette:
-    """Return a Fusion palette with readable foreground and disabled colours."""
+    """Build a Fusion palette with distinct foreground and disabled colours.
+
+    Args:
+        dark (bool):
+            Whether to use the dark theme colours.
+
+    Returns:
+        (QPalette):
+            The requested palette for the application and its widgets.
+    """
     roles = QPalette.ColorRole
     palette = QPalette()
     for role, light, night in (
@@ -66,7 +123,5 @@ def application_palette(dark: bool) -> QPalette:
     ):
         palette.setColor(role, QColor(night if dark else light))
     for role in (roles.Text, roles.WindowText, roles.ButtonText, roles.PlaceholderText):
-        palette.setColor(
-            QPalette.ColorGroup.Disabled, role, QColor("#8d99aa" if dark else "#687587")
-        )
+        palette.setColor(QPalette.ColorGroup.Disabled, role, QColor("#8d99aa" if dark else "#687587"))
     return palette

@@ -1,4 +1,7 @@
+"""Test region matching, masking and calibrated area on synthetic images."""
+
 import numpy as np
+
 import pytest
 
 from stoner_image.measurement import (
@@ -13,20 +16,18 @@ FULL = ((0, 255),) * 4
 
 
 def test_greyscale_and_histograms_use_each_channel():
-    rgb = np.array(
-        [[[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]]], dtype=np.uint8
-    )
+    """Bin the RGB and derived greyscale values independently."""
+    rgb = np.array([[[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 255]]], dtype=np.uint8)
     grey = greyscale(rgb)
     assert grey.tolist() == [[77, 149, 29, 255]]
     red, green, blue, greys = channel_histograms(rgb, grey)
-    assert [(channel[0], channel[255]) for channel in (red, green, blue)] == [
-        (2, 2)
-    ] * 3
+    assert [(channel[0], channel[255]) for channel in (red, green, blue)] == [(2, 2)] * 3
     assert greys[[29, 77, 149, 255]].tolist() == [1, 1, 1, 1]
     assert greys.sum() == 4
 
 
 def test_four_connected_matching_and_empty_seed():
+    """Follow shared pixel edges and reject an ineligible seed."""
     intensities = np.array([[40, 80, 40], [40, 80, 40], [80, 40, 40]], dtype=np.uint8)
     model = Measurement(np.repeat(intensities[..., None], 3, axis=2))
     draft = model.select((0, 0))
@@ -41,6 +42,7 @@ def test_four_connected_matching_and_empty_seed():
 
 
 def test_edit_and_remove_accepted_areas_without_overlap():
+    """Edit and remove regions while keeping ownership disjoint."""
     intensities = np.array([[90, 90, 30, 90, 90]], dtype=np.uint8)
     model = Measurement(np.repeat(intensities[..., None], 3, axis=2))
     model.select((0, 0))
@@ -65,6 +67,7 @@ def test_edit_and_remove_accepted_areas_without_overlap():
 
 
 def test_excluded_region_stays_owned_and_editable_without_contributing_to_area():
+    """Keep excluded pixels owned and omit them from the measured area."""
     intensities = np.array([[90, 90, 30, 90, 90]], dtype=np.uint8)
     model = Measurement(np.repeat(intensities[..., None], 3, axis=2))
     model.select((2, 0))
@@ -90,6 +93,7 @@ def test_excluded_region_stays_owned_and_editable_without_contributing_to_area()
 
 
 def test_roi_trims_colour_outliers_and_seeds_near_the_geometric_centre():
+    """Trim the colour tails and choose an eligible seed near the centre."""
     rgb = np.full((9, 9, 3), 20, dtype=np.uint8)
     rgb[1:8, 1:8] = (80, 120, 160)
     rgb[4, 4] = (230, 220, 210)
@@ -106,6 +110,7 @@ def test_roi_trims_colour_outliers_and_seeds_near_the_geometric_centre():
 
 
 def test_ellipse_excludes_outside_pixels_and_accepted_pixels_from_the_sample():
+    """Sample only unclaimed pixels within the ellipse."""
     rgb = np.full((5, 5, 3), 40, dtype=np.uint8)
     rgb[::4, ::4] = 220
     rgb[2, 2] = 210
@@ -127,6 +132,7 @@ def test_ellipse_excludes_outside_pixels_and_accepted_pixels_from_the_sample():
 
 
 def test_morphology_preserves_other_regions_and_closes_holes_at_fixed_edges():
+    """Fill small holes while keeping neighbouring regions and fixed edges."""
     rgb = np.full((5, 5, 3), 90, dtype=np.uint8)
     rgb[:, 0] = 160
     rgb[2, 2] = 20
@@ -151,6 +157,7 @@ def test_morphology_preserves_other_regions_and_closes_holes_at_fixed_edges():
 
 
 def test_concave_polygon_is_independent_of_colour_and_connectivity():
+    """Fill a concave polygon based on geometry alone."""
     rgb = np.full((7, 7, 3), 90, dtype=np.uint8)
     rgb[2, 2] = (200, 20, 60)
     model = Measurement(rgb)
@@ -174,6 +181,7 @@ def test_concave_polygon_is_independent_of_colour_and_connectivity():
 
 
 def test_polygon_is_clipped_to_image_and_preserves_claimed_pixels():
+    """Clip polygon trials to the image and leave claimed pixels in place."""
     rgb = np.full((4, 5, 3), 10, dtype=np.uint8)
     rgb[1, 1] = 230
     model = Measurement(rgb)
@@ -190,6 +198,10 @@ def test_polygon_is_clipped_to_image_and_preserves_claimed_pixels():
     assert model.draft is draft
     assert model.accept()
     assert model.pixel_count == 8
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "--pdb"]))
 
 
 if __name__ == "__main__":

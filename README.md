@@ -9,7 +9,8 @@ In a Miniforge Prompt from the project directory, run:
 
 ```powershell
 conda env create -f environment.yml
-conda run -n stoner_image python -m pip install -e . --no-deps --no-build-isolation
+conda run -n stoner_image python -m pip install -e . `
+  --no-deps --no-build-isolation
 conda run -n stoner_image python -m stoner_image
 ```
 
@@ -20,7 +21,8 @@ Windows **Settings → Privacy & security → Camera**, enable camera access for
 desktop apps if access is disabled.
 
 Use **Edit → Preferences** to follow the system theme or choose Light or Dark.
-Stoner Image remembers the setting between launches.
+Choose a **Font size** in points or select **System default**. Restart Stoner
+Image to apply font size changes.
 
 **Edit → Copy Image** (Ctrl+C) copies the displayed pixels at full image
 resolution, including display adjustments. **Copy Image with Selection**
@@ -47,7 +49,8 @@ display adjustments for that image.
    Return to the first vertex or press **C** to close the outline and preview the
    available pixels inside it. Press **Esc** to cancel an open outline.
 4. The white lines mark the seed's intensities in the red, green, blue, and
-   greyscale histograms. Drag either edge of a shaded range to change its limits.
+   greyscale histograms. The logarithmic count scale makes small peaks easier to
+   see. Drag either edge of a shaded range to change its limits.
    The cursor shows whether the drag moves the whole band or resizes one edge.
    The amber overlay previews pixels satisfying all four ranges and connected to
    the seed through shared pixel edges, including matches beyond the ROI.
@@ -69,10 +72,20 @@ can also smooth narrow concavities. Changing a histogram range recomputes the
 preview from the seed and the new ranges.
 
 **Accepted area** sums the included pixels and divides by the square of the
-scale to report cm². Brightness and contrast affect the display. Selection and
-histograms use the original 8-bit RGB data and its derived greyscale values.
-Images decoded by Qt at a higher bit depth are converted to 8-bit RGB. PNG
-exports contain the image pixels. Selection and calibration are session state.
+scale to report cm². Under **Display adjustments**, use **Tone** for brightness
+and contrast, **Hue / Saturation** for colour and saturation, or **Colour
+balance** for cyan–red, magenta–green, and yellow–blue adjustments. To separate
+similar colours, make a trial selection that includes the colours of interest,
+then click **Auto-colour correct**. The correction uses the original pixel
+values inside the trial to stretch RGB and greyscale contrast across the whole
+image. Manual sliders are applied after the correction. **Reset display** clears
+the correction and all three tabs. The preview, selection, histograms, and saved
+PNGs use the same adjusted pixels. Auto-colour correction keeps the trial mask
+and updates its histogram ranges. Manual adjustments update the colour-matching
+preview using its current ranges. Accepted areas retain their selected pixels.
+Use **Copy Image with Selection** to include overlays in the clipboard image.
+Images decoded by Qt at a higher bit depth are converted to 8-bit RGB. Selection
+and calibration are session state.
 
 ## Develop and package
 
@@ -84,7 +97,9 @@ conda run -n stoner_image ruff format --check
 conda run -n stoner_image python -m pytest --cov --cov-report=xml
 conda run -n stoner_image python -m build --no-isolation
 conda run -n stoner_image python -m twine check dist/*
-conda run -n stoner_image conda-build conda-recipe --override-channels -c conda-forge --no-anaconda-upload --package-format 2 --output-folder conda-dist
+conda run -n stoner_image conda-build conda-recipe `
+  --override-channels -c conda-forge --no-anaconda-upload `
+  --package-format 2 --output-folder conda-dist
 ```
 
 The Conda recipe builds from the current Git commit. GitHub Actions tests the

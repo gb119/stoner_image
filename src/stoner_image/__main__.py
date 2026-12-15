@@ -1,4 +1,8 @@
-"""Enable launching Stoner Image with `python -m stoner_image`."""
+"""Provide the module entry point for Stoner Image.
+
+Running ``python -m stoner_image`` starts the same application as the installed
+``stoner-image`` command.
+"""
 
 from .app import main
 

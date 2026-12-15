@@ -1,9 +1,14 @@
-"""Image conversion and live capture through Qt Multimedia."""
+"""Convert Qt images and capture live frames through Qt Multimedia.
+
+The conversion functions copy pixels between Qt and NumPy. The camera interface
+owns multimedia resources and emits independent RGB frame arrays.
+"""
 
 from time import monotonic
 
 import numpy as np
 from numpy.typing import NDArray
+
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtGui import QImage
 from PyQt6.QtMultimedia import (
@@ -17,29 +22,54 @@ from PyQt6.QtMultimedia import (
 
 
 def image_to_rgb(image: QImage) -> NDArray[np.uint8]:
-    """Copy visible RGB pixels out of Qt-owned storage, excluding row padding."""
+    """Copy visible RGB pixels out of Qt-owned storage.
+
+    Args:
+        image (QImage):
+            Image to convert to 8-bit RGB.
+
+    Returns:
+        (NDArray[np.uint8]):
+            An independent array of shape ``(height, width, 3)`` excluding row padding.
+    """
     image = image.convertToFormat(QImage.Format.Format_RGB888)
     bits = image.constBits()
     bits.setsize(image.sizeInBytes())
-    rows = np.frombuffer(bits, dtype=np.uint8).reshape(
-        (image.height(), image.bytesPerLine())
-    )
-    return (
-        rows[:, : image.width() * 3].reshape((image.height(), image.width(), 3)).copy()
-    )
+    rows = np.frombuffer(bits, dtype=np.uint8).reshape((image.height(), image.bytesPerLine()))
+    return rows[:, : image.width() * 3].reshape((image.height(), image.width(), 3)).copy()
 
 
 def rgb_to_image(rgb: NDArray[np.uint8]) -> QImage:
-    """Copy an RGB array into a standalone Qt image."""
+    """Copy an RGB array into a standalone Qt image.
+
+    Args:
+        rgb (NDArray[np.uint8]):
+            Source pixels of shape ``(height, width, 3)`` in RGB order.
+
+    Returns:
+        (QImage):
+            A Format_RGB888 image with its own pixel storage.
+    """
     rgb = np.ascontiguousarray(rgb)
     height, width, _ = rgb.shape
-    return QImage(
-        rgb.data, width, height, rgb.strides[0], QImage.Format.Format_RGB888
-    ).copy()
+    return QImage(rgb.data, width, height, rgb.strides[0], QImage.Format.Format_RGB888).copy()
 
 
 class CameraFeed(QObject):
-    """Own one active camera and deliver decoded preview frames."""
+    """Own one active camera and deliver decoded preview frames.
+
+    Args:
+        parent (QObject | None):
+            Optional Qt owner for the feed and its multimedia resources.
+
+    Attributes:
+        devices_changed (pyqtSignal):
+            Emitted when the available video input devices change.
+        frame_ready (pyqtSignal):
+            Emits an 8-bit RGB array for a decoded preview frame.
+        failed (pyqtSignal):
+            Emits an error description from the active camera.
+    """
 
     devices_changed = pyqtSignal()
     frame_ready = pyqtSignal(object)
@@ -55,9 +85,21 @@ class CameraFeed(QObject):
         self._camera: QCamera | None = None
 
     def devices(self) -> list[QCameraDevice]:
+        """List the video inputs currently available to Qt.
+
+        Returns:
+            (list[QCameraDevice]):
+                Available camera descriptors.
+        """
         return self._devices.videoInputs()
 
     def start(self, device: QCameraDevice) -> None:
+        """Replace the active camera and start delivering frames.
+
+        Args:
+            device (QCameraDevice):
+                Video input to initialise and start.
+        """
         self.stop()
         self._camera = QCamera(device, self)
         self._last_frame = 0.0
@@ -68,6 +110,7 @@ class CameraFeed(QObject):
         self._camera.start()
 
     def stop(self) -> None:
+        """Stop the active camera and release its capture connections."""
         camera = self._camera
         if camera is None:
             return
@@ -80,16 +123,14 @@ class CameraFeed(QObject):
         camera.deleteLater()
 
     def _camera_error(self, error: QCamera.Error, description: str) -> None:
+        """Forward errors from the currently active camera."""
         if self.sender() is self._camera and error != QCamera.Error.NoError:
             self.failed.emit(description or error.name)
 
     def _on_frame(self, frame: QVideoFrame) -> None:
+        """Decode and emit the latest valid frame at the preview rate."""
         now = monotonic()
-        if (
-            self._camera is not None
-            and frame.isValid()
-            and now - self._last_frame >= 0.05
-        ):
+        if self._camera is not None and frame.isValid() and now - self._last_frame >= 0.05:
             image = frame.toImage()
             if not image.isNull():
                 self._last_frame = now

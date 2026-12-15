@@ -9,6 +9,7 @@ from time import monotonic
 
 import numpy as np
 from numpy.typing import NDArray
+
 from PyQt6.QtCore import QLibraryInfo, QSettings, Qt, QTimer
 from PyQt6.QtGui import QAction, QImageReader, QKeySequence, QPalette
 from PyQt6.QtWidgets import (
@@ -24,33 +25,86 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .appearance import THEME_MODES, PreferencesDialog, application_palette
+from .adjustments import ColourCorrection, adjust_display
+from .appearance import (
+    THEME_MODES,
+    PreferencesDialog,
+    application_palette,
+    font_size_preference,
+)
 from .imaging import CameraFeed, image_to_rgb, rgb_to_image
 from .measurement import ROI, Measurement, Polygon, channel_histograms, greyscale
 from .panels import ControlsPanel, LinearCalibrationDialog, SourcePanel
 from .viewer import ChannelHistograms, ImageView
 
 MICROMETRES_PER_CENTIMETRE = 10_000
+SETTINGS_ID = ("gb119", "Stoner Image")
 
 
 class MainWindow(QMainWindow):
-    """Coordinate source changes, selection previews, and measurements."""
+    """Coordinate image acquisition, selection previews and measurements.
 
-    def __init__(
-        self, camera: CameraFeed | None = None, settings: QSettings | None = None
-    ) -> None:
+    Args:
+        camera (CameraFeed | None):
+            Camera interface to use. Create a Qt camera feed when omitted.
+        settings (QSettings | None):
+            Settings store to use. Open the application's normal store when omitted.
+
+    Attributes:
+        camera (CameraFeed):
+            Interface for monitoring and capturing microscope images.
+        measurement (Measurement | None):
+            Measurement model for the current still image, if available.
+        sources (SourcePanel):
+            Camera selector and saved-image browser.
+        image (ImageView):
+            Current frame and interactive selection overlays.
+        histograms (ChannelHistograms):
+            Channel plots and selection range controls.
+        controls (ControlsPanel):
+            Display, calibration and selection controls.
+        source_caption (QLabel):
+            Current source description.
+        save_action (QAction):
+            Save the current adjusted still image as a PNG.
+        copy_action (QAction):
+            Copy the displayed pixels to the clipboard.
+        copy_overlay_action (QAction):
+            Copy the displayed pixels with the selection overlays.
+        paste_action (QAction):
+            Open a clipboard image as a new source.
+        preferences_action (QAction):
+            Open the application preferences dialog.
+        calibrate_action (QAction):
+            Start calibration from a known linear feature.
+        close_polygon_action (QAction):
+            Close the active polygon outline.
+        dilate_action (QAction):
+            Grow the current colour-matching preview by one pixel.
+        erode_action (QAction):
+            Shrink the current colour-matching preview by one pixel.
+        accept_action (QAction):
+            Commit the preview as an included region.
+        exclude_action (QAction):
+            Commit the preview as an excluded region.
+        remove_action (QAction):
+            Delete the region being edited or discard a new preview.
+        cancel_action (QAction):
+            Cancel the current calibration, outline or preview.
+    """
+
+    def __init__(self, camera: CameraFeed | None = None, settings: QSettings | None = None) -> None:
         super().__init__()
         self.setWindowTitle("Stoner Image")
         self.resize(1280, 850)
         self.camera = CameraFeed(self) if camera is None else camera
         self.measurement: Measurement | None = None
         self._frame: NDArray[np.uint8] | None = None
+        self._colour_correction: ColourCorrection | None = None
         self._path: Path | None = None
         self._live = False
         self._last_histogram = 0.0
-        self._settings = (
-            settings if settings is not None else QSettings("gb119", "Stoner Image")
-        )
+        self._settings = settings if settings is not None else QSettings(*SETTINGS_ID)
         self._platform_style = QApplication.style().objectName()
 
         self.sources = SourcePanel()
@@ -72,6 +126,7 @@ class MainWindow(QMainWindow):
         self._refresh_selection()
 
     def _build_layout(self) -> None:
+        """Arrange the source browser, image, histograms and controls."""
         center = QWidget()
         layout = QVBoxLayout(center)
         layout.addWidget(self.source_caption)
@@ -93,29 +148,22 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(splitter)
 
     def _build_actions(self) -> None:
+        """Create the menus, shortcuts and shared control actions."""
         file_menu = self.menuBar().addMenu("&File")
-        file_menu.addAction(
-            "&Open image…", QKeySequence.StandardKey.Open, self._open_dialog
-        )
-        self.save_action = file_menu.addAction(
-            "&Save image as PNG…", QKeySequence.StandardKey.Save, self._save_image
-        )
+        file_menu.addAction("&Open image…", QKeySequence.StandardKey.Open, self._open_dialog)
+        self.save_action = file_menu.addAction("&Save image as PNG…", QKeySequence.StandardKey.Save, self._save_image)
         self.save_action.setEnabled(False)
         file_menu.addSeparator()
         file_menu.addAction("&Quit", QKeySequence.StandardKey.Quit, self.close)
         edit = self.menuBar().addMenu("&Edit")
-        self.copy_action = edit.addAction(
-            "&Copy Image", QKeySequence.StandardKey.Copy, self._copy_image
-        )
+        self.copy_action = edit.addAction("&Copy Image", QKeySequence.StandardKey.Copy, self._copy_image)
         self.copy_action.setEnabled(False)
         self.copy_overlay_action = edit.addAction(
             "Copy Image with &Selection",
             QKeySequence("Ctrl+Shift+C"),
             self._copy_with_selection,
         )
-        self.paste_action = edit.addAction(
-            "&Paste Image", QKeySequence.StandardKey.Paste, self._paste_image
-        )
+        self.paste_action = edit.addAction("&Paste Image", QKeySequence.StandardKey.Paste, self._paste_image)
         edit.addSeparator()
         self.preferences_action = edit.addAction(
             "&Preferences…",
@@ -127,19 +175,13 @@ class MainWindow(QMainWindow):
         view.addAction("&Fit image", QKeySequence("F"), self.image.fit_image)
 
         calibrate = self.menuBar().addMenu("&Calibrate")
-        self.calibrate_action = calibrate.addAction(
-            "From &Linear Feature…", self._begin_calibration
-        )
+        self.calibrate_action = calibrate.addAction("From &Linear Feature…", self._begin_calibration)
         selection = self.menuBar().addMenu("&Selection")
-        self.close_polygon_action = selection.addAction(
-            "Close &Polygon", QKeySequence("C"), self.image.close_polygon
-        )
+        self.close_polygon_action = selection.addAction("Close &Polygon", QKeySequence("C"), self.image.close_polygon)
         self.dilate_action = selection.addAction(
             "Di&late", QKeySequence("+"), lambda: self._morph_preview(dilate=True)
         )
-        self.erode_action = selection.addAction(
-            "&Erode", QKeySequence("-"), lambda: self._morph_preview(dilate=False)
-        )
+        self.erode_action = selection.addAction("&Erode", QKeySequence("-"), lambda: self._morph_preview(dilate=False))
         for action, key in (
             (self.dilate_action, Qt.Key.Key_Plus),
             (self.erode_action, Qt.Key.Key_Minus),
@@ -158,17 +200,11 @@ class MainWindow(QMainWindow):
         self.accept_action.setShortcuts([QKeySequence("Return"), QKeySequence("Enter")])
         self.accept_action.triggered.connect(self._accept)
         self.exclude_action = QAction("E&xclude", self)
-        self.exclude_action.setShortcuts(
-            [QKeySequence("Shift+Return"), QKeySequence("Shift+Enter")]
-        )
+        self.exclude_action.setShortcuts([QKeySequence("Shift+Return"), QKeySequence("Shift+Enter")])
         self.exclude_action.setStatusTip("Accept the preview as a purple exclusion.")
         self.exclude_action.triggered.connect(lambda: self._accept(excluded=True))
-        self.remove_action = selection.addAction(
-            "&Delete", QKeySequence("Delete"), self._remove
-        )
-        self.cancel_action = selection.addAction(
-            "&Cancel", QKeySequence("Escape"), self._cancel
-        )
+        self.remove_action = selection.addAction("&Delete", QKeySequence("Delete"), self._remove)
+        self.cancel_action = selection.addAction("&Cancel", QKeySequence("Escape"), self._cancel)
         selection.insertAction(self.remove_action, self.accept_action)
         selection.insertAction(self.remove_action, self.exclude_action)
         self.controls.dilate.setDefaultAction(self.dilate_action)
@@ -179,42 +215,43 @@ class MainWindow(QMainWindow):
         self.controls.cancel.setDefaultAction(self.cancel_action)
 
     def _open_preferences(self) -> None:
-        dialog = PreferencesDialog(self._appearance, self)
+        """Open the appearance dialog with the current preferences."""
+        dialog = PreferencesDialog(self._appearance, self, font_size=font_size_preference(self._settings))
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.accepted.connect(
-            lambda: self._choose_appearance(dialog.theme.currentData())
+            lambda: self._save_preferences(dialog.theme.currentData(), dialog.font_size.currentData())
         )
         dialog.open()
 
-    def _choose_appearance(self, mode: str) -> None:
+    def _save_preferences(self, mode: str, font_size: int) -> None:
+        """Persist the selected appearance and apply the theme immediately."""
         self._settings.setValue("appearance", mode)
+        self._settings.setValue("font_size", font_size)
         self._settings.sync()
         self._apply_appearance(mode)
 
     def _apply_appearance(self, mode: str) -> None:
+        """Apply the chosen colour scheme, style and palette."""
         self._appearance = mode
         QApplication.styleHints().setColorScheme(THEME_MODES[mode])
         style = self._platform_style if mode == "system" else "fusion"
         if QApplication.style().objectName() != style:
             QApplication.setStyle(style)
-        palette = (
-            QPalette() if mode == "system" else application_palette(mode == "dark")
-        )
+        palette = QPalette() if mode == "system" else application_palette(mode == "dark")
         QApplication.setPalette(palette)
-        QApplication.setAttribute(
-            Qt.ApplicationAttribute.AA_DontUseNativeDialogs, mode != "system"
-        )
+        QApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs, mode != "system")
         self._update_plot_colors()
 
     def _update_plot_colors(self) -> None:
+        """Update the image and histogram colours for the active theme."""
         dark = self._appearance == "dark" or (
-            self._appearance == "system"
-            and QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
+            self._appearance == "system" and QApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
         )
         self.image.set_dark_mode(dark)
         self.histograms.set_dark_mode(dark)
 
     def _connect_controls(self) -> None:
+        """Connect source, selection, display and calibration signals."""
         QApplication.clipboard().dataChanged.connect(self._update_paste_action)
         self._update_paste_action()
         self.sources.image_chosen.connect(self.open_image)
@@ -229,40 +266,43 @@ class MainWindow(QMainWindow):
         self.image.polygon_drawing_changed.connect(self._sync_preview)
         self.image.calibration_anchor_set.connect(self._prompt_calibration_endpoint)
         self.image.calibration_line_measured.connect(self._enter_calibration_length)
-        self.controls.selection_tool.currentIndexChanged.connect(
-            self._update_selection_tool
-        )
-        self.controls.brightness.valueChanged.connect(self._render_image)
-        self.controls.contrast.valueChanged.connect(self._render_image)
+        self.controls.selection_tool.currentIndexChanged.connect(self._update_selection_tool)
+        self.controls.display_changed.connect(self._render_image)
+        self.controls.auto_colour_button.clicked.connect(self._auto_correct_colour)
+        self.controls.reset_display_button.clicked.connect(self._reset_display)
         self.controls.scale.valueChanged.connect(self._update_totals)
         self._preview_timer = QTimer(self, singleShot=True, interval=16)
         self._preview_timer.timeout.connect(self._update_preview)
         self.histograms.ranges_changed.connect(self._queue_preview)
 
     def _update_devices(self) -> None:
+        """Refresh the source panel's list of cameras."""
         self.sources.update_cameras(self.camera.devices())
 
     def _open_dialog(self) -> None:
+        """Prompt for a saved image and open the chosen file."""
         if path := self.sources.open_dialog():
             self.open_image(path)
 
     def _update_paste_action(self) -> None:
+        """Enable image pasting when the clipboard contains an image."""
         data = QApplication.clipboard().mimeData()
         self.paste_action.setEnabled(data is not None and data.hasImage())
 
     def _copy_image(self, *, with_selection: bool = False) -> None:
+        """Copy the current image, optionally with selection overlays."""
         rgb = self.image.displayed_pixels(with_selection=with_selection)
         if rgb is not None:
             QApplication.clipboard().setImage(rgb_to_image(rgb))
-            message = (
-                "Copied image with selection." if with_selection else "Copied image."
-            )
+            message = "Copied image with selection." if with_selection else "Copied image."
             self.statusBar().showMessage(message, 4000)
 
     def _copy_with_selection(self) -> None:
+        """Copy the displayed image and selection overlays."""
         self._copy_image(with_selection=True)
 
     def _paste_image(self) -> None:
+        """Start a fresh measurement from the clipboard image."""
         image = QApplication.clipboard().image()
         if not image.isNull() and self._can_change_source():
             self._path = None
@@ -270,7 +310,12 @@ class MainWindow(QMainWindow):
             self._set_still(image_to_rgb(image), "Clipboard image")
 
     def open_image(self, filename: str) -> None:
-        """Open a saved image and apply its metadata orientation before measuring."""
+        """Open a saved image with the orientation specified by its metadata.
+
+        Args:
+            filename (str):
+                Path to the image to open.
+        """
         path = Path(filename).resolve()
         if path == self._path:
             return
@@ -278,14 +323,13 @@ class MainWindow(QMainWindow):
         reader.setAutoTransform(True)
         image = reader.read()
         if image.isNull():
-            self.statusBar().showMessage(
-                f"Could not open {path.name}. {reader.errorString()}", 8000
-            )
+            self.statusBar().showMessage(f"Could not open {path.name}. {reader.errorString()}", 8000)
         elif self._can_change_source():
             self._set_still(image_to_rgb(image), path.name)
             self._path = path
 
     def _can_change_source(self) -> bool:
+        """Check whether the current source and selections can be replaced."""
         model = self.measurement
         if model is None or not (model.regions or model.draft):
             return True
@@ -299,6 +343,7 @@ class MainWindow(QMainWindow):
         return choice == QMessageBox.StandardButton.Yes
 
     def _start_live(self) -> None:
+        """Switch the display to the selected camera's live feed."""
         device = self.sources.camera.currentData()
         if device is None or not self._can_change_source():
             return
@@ -306,6 +351,7 @@ class MainWindow(QMainWindow):
         self._path = None
         self.measurement = None
         self._frame = None
+        self._colour_correction = None
         self._last_histogram = 0.0
         self._live = True
         self.save_action.setEnabled(False)
@@ -319,25 +365,24 @@ class MainWindow(QMainWindow):
         self.camera.start(device)
 
     def _show_live_frame(self, rgb: NDArray[np.uint8]) -> None:
+        """Render an incoming frame while live capture is active."""
         if not self._live:
             return
         fit = self._frame is None or rgb.shape != self._frame.shape
         self._frame = rgb
-        self._render_image(fit=fit)
+        self._render_image(fit=fit, refresh_histogram=False)
         if fit:
             self.sources.capture.setEnabled(True)
             self.copy_action.setEnabled(True)
             self.statusBar().showMessage("Capture a frame to begin measuring.")
-        now = monotonic()
-        if now - self._last_histogram >= 0.3:
-            self._last_histogram = now
-            self.histograms.set_counts(channel_histograms(rgb, greyscale(rgb)))
 
     def _capture(self) -> None:
+        """Freeze the current camera frame for measurement."""
         if self._live and self._frame is not None:
             self._set_still(self._frame, "Captured frame")
 
     def _camera_failed(self, description: str) -> None:
+        """Stop the failed feed and retain its latest frame when available."""
         if not self._live:
             return
         if self._frame is not None:
@@ -348,33 +393,38 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(f"Camera error. {description}", 8000)
 
     def _stop_live(self) -> None:
+        """Stop the camera and disable capture."""
         self._live = False
         self.camera.stop()
         self.sources.capture.setEnabled(False)
 
     def _set_still(self, rgb: NDArray[np.uint8], name: str) -> None:
+        """Replace the current source with a still image for measurement.
+
+        Args:
+            rgb (NDArray[np.uint8]):
+                Source image with red, green and blue on the last axis.
+            name (str):
+                Source name to show above the image.
+        """
         self._preview_timer.stop()
         self._stop_live()
         self.image.clear_image()
         self._frame = rgb
-        self.measurement = Measurement(rgb)
-        self.histograms.set_counts(channel_histograms(rgb, self.measurement.grey))
+        self._colour_correction = None
+        self.measurement = Measurement(self._adjusted_frame(rgb))
         height, width = rgb.shape[:2]
         self.source_caption.setText(f"{name}  ·  {width:,} × {height:,} px")
-        self._render_image(fit=True)
-        self._refresh_selection()
+        self._show_measurement(self.measurement, fit=True)
         self.save_action.setEnabled(True)
         self.copy_action.setEnabled(True)
-        self.statusBar().showMessage(
-            "Choose a point or draw an ROI to start a selection.", 5000
-        )
+        self.statusBar().showMessage("Choose a point or draw an ROI to start a selection.", 5000)
 
     def _save_image(self) -> None:
+        """Save the adjusted image pixels to a PNG chosen by the user."""
         if self.measurement is None:
             return
-        dialog = QFileDialog(
-            self, "Save image", str(self.sources.root_path), "PNG image (*.png)"
-        )
+        dialog = QFileDialog(self, "Save image", str(self.sources.root_path), "PNG image (*.png)")
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
         dialog.setDefaultSuffix("png")
         dialog.selectFile("microscope.png")
@@ -386,28 +436,93 @@ class MainWindow(QMainWindow):
         else:
             self.statusBar().showMessage(f"Could not save {path}", 8000)
 
-    def _render_image(self, _value: int = 0, *, fit: bool = False) -> None:
+    def _render_image(
+        self,
+        *,
+        fit: bool = False,
+        refresh_histogram: bool = True,
+        preserve_trial: bool = False,
+    ) -> None:
+        """Render the adjusted source frame and update its histograms."""
         if self._frame is None:
             return
-        brightness = self.controls.brightness.value()
-        contrast = self.controls.contrast.value()
-        rgb = self._frame
-        if brightness or contrast:
-            values = (np.arange(256) - 127.5) * (2 ** (contrast / 50)) + 127.5
-            table = np.clip(values + brightness * 2.55, 0, 255).astype(np.uint8)
-            rgb = table[rgb]
+        rgb = self._adjusted_frame(self._frame)
+        if model := self.measurement:
+            if self._preview_timer.isActive():
+                self._preview_timer.stop()
+                model.update_bounds(self.histograms.bounds())
+            model.replace_pixels(rgb, preserve_trial=preserve_trial)
+            self._show_measurement(model, fit=fit)
+            return
+
         self.image.show_rgb(rgb, fit=fit)
+        now = monotonic()
+        if refresh_histogram or now - self._last_histogram >= 0.3:
+            self._last_histogram = now
+            self.histograms.set_counts(channel_histograms(rgb, greyscale(rgb)))
+
+    def _show_measurement(self, model: Measurement, *, fit: bool = False) -> None:
+        """Present the image, histograms and selection from the same model."""
+        self.image.show_rgb(model.rgb, fit=fit)
+        self.histograms.set_counts(channel_histograms(model.rgb, model.grey))
+        self._refresh_selection()
+
+    def _adjusted_frame(self, rgb: NDArray[np.uint8]) -> NDArray[np.uint8]:
+        """Apply automatic correction followed by the manual display adjustments."""
+        if self._colour_correction is not None:
+            rgb = self._colour_correction.apply(rgb)
+        controls = self.controls
+        return adjust_display(
+            rgb,
+            brightness=controls.brightness.value(),
+            contrast=controls.contrast.value(),
+            hue=controls.hue.value(),
+            saturation=controls.saturation.value(),
+            colour_balance=(
+                controls.cyan_red.value(),
+                controls.magenta_green.value(),
+                controls.yellow_blue.value(),
+            ),
+        )
+
+    def _auto_correct_colour(self) -> None:
+        """Fit a correction from the trial and apply it to the whole image."""
+        model, frame = self.measurement, self._frame
+        if model is None or frame is None:
+            return
+        if self._preview_timer.isActive():
+            self._preview_timer.stop()
+            self._update_preview()
+        if model.draft is None:
+            return
+        correction = ColourCorrection.from_sample(frame[model.draft.mask])
+        if correction is None:
+            self.statusBar().showMessage("The trial selection has no colour variation.", 5000)
+            return
+        self._colour_correction = correction
+        self._render_image(preserve_trial=True)
+        self.statusBar().showMessage("Applied colour correction to the whole image.", 5000)
+
+    def _reset_display(self) -> None:
+        """Clear the automatic correction and reset manual adjustments."""
+        had_correction = self._colour_correction is not None
+        self._colour_correction = None
+        if self.controls.reset_display() or had_correction:
+            self._render_image(preserve_trial=had_correction)
 
     def _begin_calibration(self) -> None:
+        """Arm the two-point tool for a known linear feature."""
         self.image.begin_calibration()
         self.image.setFocus(Qt.FocusReason.OtherFocusReason)
         self.statusBar().showMessage("Click the start of the feature. Esc cancels.")
         self._sync_preview()
 
     def _prompt_calibration_endpoint(self) -> None:
+        """Prompt for the second endpoint of the calibration line."""
         self.statusBar().showMessage("Click the other end of the feature. Esc cancels.")
 
     def _enter_calibration_length(self, pixel_length: float) -> None:
+        """Prompt for the physical length of the calibration line."""
         model = self.measurement
         scale = self.controls.scale
         limits = (10 ** -scale.decimals(), scale.maximum())
@@ -415,59 +530,61 @@ class MainWindow(QMainWindow):
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
         def finish(result: int) -> None:
+            """Apply an accepted calibration to the same measurement."""
             if self.measurement is not model:
                 return
             self._end_calibration()
             if result == QDialog.DialogCode.Accepted:
                 scale.setValue(dialog.pixels_per_centimetre)
-                self.statusBar().showMessage(
-                    f"Scale set to {scale.value():,.6g} px/cm.", 5000
-                )
+                self.statusBar().showMessage(f"Scale set to {scale.value():,.6g} px/cm.", 5000)
 
         dialog.finished.connect(finish)
         dialog.open()
 
     def _end_calibration(self) -> None:
+        """Finish or cancel the interactive calibration tool."""
         self.image.end_calibration()
         self.statusBar().clearMessage()
         self._sync_preview()
 
     def _select_pixel(self, x: int, y: int) -> None:
+        """Start or reopen a trial at the clicked image pixel."""
         if model := self.measurement:
             self._preview_timer.stop()
             model.select((x, y))
             self._refresh_selection()
 
     def _select_roi(self, roi: ROI) -> None:
+        """Start a colour-matching trial from a sampled region."""
         if model := self.measurement:
             if model.select_roi(roi) is None:
-                self.statusBar().showMessage(
-                    "The ROI contains no unselected pixels.", 5000
-                )
+                self.statusBar().showMessage("The ROI contains no unselected pixels.", 5000)
                 return
             self._preview_timer.stop()
             self._refresh_selection()
 
     def _select_polygon(self, polygon: Polygon) -> None:
+        """Start a geometry-only trial from a polygon outline."""
         if model := self.measurement:
             if model.select_polygon(polygon) is None:
-                self.statusBar().showMessage(
-                    "The polygon encloses no available pixels.", 5000
-                )
+                self.statusBar().showMessage("The polygon encloses no available pixels.", 5000)
                 return
             self._preview_timer.stop()
             self._refresh_selection()
 
     def _queue_preview(self) -> None:
+        """Coalesce consecutive histogram changes into one preview update."""
         if not self._preview_timer.isActive():
             self._preview_timer.start()
 
     def _update_preview(self) -> None:
+        """Recalculate the preview using the visible histogram ranges."""
         if model := self.measurement:
             model.update_bounds(self.histograms.bounds())
             self._sync_preview()
 
     def _refresh_selection(self) -> None:
+        """Refresh the selection plots, tool and measured totals."""
         model = self.measurement
         draft = model.draft if model is not None else None
         self.histograms.show_sample(draft.sample_counts if draft is not None else None)
@@ -479,13 +596,13 @@ class MainWindow(QMainWindow):
         self._update_totals()
 
     def _update_selection_tool(self) -> None:
+        """Set the interactive tool according to the current source and controls."""
         enabled = self.measurement is not None
-        self.image.set_selection_tool(
-            self.controls.selection_tool.currentData() if enabled else None
-        )
+        self.image.set_selection_tool(self.controls.selection_tool.currentData() if enabled else None)
         self._sync_preview()
 
     def _sync_preview(self) -> None:
+        """Synchronise preview text, action availability and overlays."""
         model = self.measurement
         draft = model.draft if model is not None else None
         count = int(np.count_nonzero(draft.mask)) if draft is not None else 0
@@ -497,19 +614,16 @@ class MainWindow(QMainWindow):
         self.close_polygon_action.setEnabled(self.image.can_close_polygon)
         self.calibrate_action.setEnabled(model is not None and not drawing_line)
         self.controls.selection_tool.setEnabled(model is not None and not drawing_line)
+        self.controls.auto_colour_button.setEnabled(idle and count > 1)
         self.accept_action.setEnabled(can_modify_preview)
         self.exclude_action.setEnabled(can_modify_preview)
         self.dilate_action.setEnabled(can_morph)
         self.erode_action.setEnabled(can_morph)
         self.remove_action.setEnabled(draft is not None and idle)
         self.cancel_action.setEnabled(draft is not None or not idle)
-        self.copy_overlay_action.setEnabled(
-            model is not None and bool(count or model.regions)
-        )
+        self.copy_overlay_action.setEnabled(model is not None and bool(count or model.regions))
         if drawing_polygon:
-            self.controls.preview.setText(
-                "Click vertices. Close with C or click the first vertex."
-            )
+            self.controls.preview.setText("Click vertices. Close with C or click the first vertex.")
         elif draft is not None:
             hint = "Drag the histogram edges to adjust the match."
             if draft.polygon is not None:
@@ -519,20 +633,16 @@ class MainWindow(QMainWindow):
             self.controls.preview.setText(f"{count:,} px in preview\n{hint}")
         elif self._live:
             self.controls.preview.setText("Capture a frame to measure.")
-        elif (
-            model is not None
-            and self.controls.selection_tool.currentData() == "polygon"
-        ):
+        elif model is not None and self.controls.selection_tool.currentData() == "polygon":
             self.controls.preview.setText("Click along the outline to draw a polygon.")
-        elif (
-            model is not None and self.controls.selection_tool.currentData() is not None
-        ):
+        elif model is not None and self.controls.selection_tool.currentData() is not None:
             self.controls.preview.setText("Drag over a representative patch of film.")
         else:
             self.controls.preview.setText("Select a film pixel to begin.")
         self.image.show_regions(model)
 
     def _morph_preview(self, *, dilate: bool) -> None:
+        """Grow or shrink the active colour-matching preview."""
         if model := self.measurement:
             self._preview_timer.stop()
             model.update_bounds(self.histograms.bounds())
@@ -540,27 +650,28 @@ class MainWindow(QMainWindow):
             self._sync_preview()
 
     def _accept(self, *, excluded: bool = False) -> None:
+        """Commit the current trial as an included or excluded region."""
         if model := self.measurement:
             self._preview_timer.stop()
             model.update_bounds(self.histograms.bounds())
             if model.accept(excluded=excluded):
                 self._refresh_selection()
                 if excluded:
-                    self.statusBar().showMessage(
-                        "Region excluded from the area total.", 5000
-                    )
+                    self.statusBar().showMessage("Region excluded from the area total.", 5000)
                 else:
                     self.statusBar().clearMessage()
             else:
                 self._sync_preview()
 
     def _remove(self) -> None:
+        """Remove the selected region or discard the current trial."""
         if model := self.measurement:
             self._preview_timer.stop()
             model.remove()
             self._refresh_selection()
 
     def _cancel(self) -> None:
+        """Cancel the active calibration, polygon outline or trial."""
         if self.image.calibrating:
             self._end_calibration()
             return
@@ -573,14 +684,11 @@ class MainWindow(QMainWindow):
             self._refresh_selection()
 
     def _update_totals(self) -> None:
+        """Show the included pixel count and calibrated area."""
         model = self.measurement
         pixels = model.pixel_count if model is not None else 0
         scale = self.controls.scale.value()
-        area_um2 = (
-            model.area(scale / MICROMETRES_PER_CENTIMETRE)
-            if model is not None
-            else None
-        )
+        area_um2 = model.area(scale / MICROMETRES_PER_CENTIMETRE) if model is not None else None
         self.controls.pixels.setText(f"{pixels:,} px")
         if scale > 0:
             area_cm2 = (area_um2 or 0) / MICROMETRES_PER_CENTIMETRE**2
@@ -589,6 +697,12 @@ class MainWindow(QMainWindow):
             self.controls.area.setText("Set a scale to calculate area")
 
     def closeEvent(self, event) -> None:
+        """Stop capture and preview updates before closing the window.
+
+        Args:
+            event (QCloseEvent):
+                Qt close event forwarded to the main window.
+        """
         self._stop_live()
         self._preview_timer.stop()
         self.image.close()
@@ -597,7 +711,16 @@ class MainWindow(QMainWindow):
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Run the application or open a microscope image from the command line."""
+    """Run the application or open a microscope image from the command line.
+
+    Args:
+        argv (list[str] | None):
+            Arguments without the programme name. Use the process arguments if omitted.
+
+    Returns:
+        (int):
+            Exit status returned by the Qt event loop.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", nargs="?", help="path to a saved microscope image")
     parser.add_argument("--version", action="version", version=version("stoner-image"))
@@ -607,7 +730,12 @@ def main(argv: list[str] | None = None) -> int:
         if (plugins / "multimedia" / "windowsmediaplugin.dll").is_file():
             os.environ.setdefault("QT_MEDIA_BACKEND", "windows")
     application = QApplication([parser.prog])
-    window = MainWindow()
+    settings = QSettings(*SETTINGS_ID)
+    if font_size := font_size_preference(settings):
+        font = application.font()
+        font.setPointSize(font_size)
+        application.setFont(font)
+    window = MainWindow(settings=settings)
     if args.image:
         window.open_image(args.image)
     window.show()

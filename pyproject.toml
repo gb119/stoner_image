@@ -34,9 +34,17 @@ addopts = "-ra"
 
 [tool.ruff]
 target-version = "py312"
+line-length = 119
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F", "I", "UP", "B"]
+select = ["E4", "E501", "E7", "E9", "F", "I", "UP", "B", "D100", "D101", "D102", "D103", "D104", "D205", "D212", "D400"]
+
+[tool.ruff.lint.isort]
+section-order = ["future", "standard-library", "scientific", "third-party", "first-party", "local-folder"]
+no-lines-before = ["local-folder"]
+
+[tool.ruff.lint.isort.sections]
+scientific = ["matplotlib", "numpy", "pandas", "scipy"]
 
 [tool.coverage.run]
 source = ["src"]

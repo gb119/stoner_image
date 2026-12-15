@@ -1,8 +1,12 @@
-"""Source browser and measurement controls."""
+"""Build the source browser, calibration dialog and measurement controls.
+
+These widgets present the application's inputs and emit signals for changes to
+the source, calibration, selection tools and display adjustments.
+"""
 
 from pathlib import Path
 
-from PyQt6.QtCore import QDir, QStandardPaths, Qt, pyqtSignal
+from PyQt6.QtCore import QDir, QSignalBlocker, QStandardPaths, Qt, pyqtSignal
 from PyQt6.QtGui import QFileSystemModel, QImageReader
 from PyQt6.QtMultimedia import QCameraDevice
 from PyQt6.QtWidgets import (
@@ -17,6 +21,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QPushButton,
     QSlider,
+    QTabWidget,
     QToolButton,
     QTreeView,
     QVBoxLayout,
@@ -25,14 +30,37 @@ from PyQt6.QtWidgets import (
 
 
 def _image_patterns() -> list[str]:
-    return sorted(
-        f"*.{bytes(fmt).decode('ascii')}"
-        for fmt in QImageReader.supportedImageFormats()
-    )
+    """List filename patterns for the image formats supported by Qt."""
+    return sorted(f"*.{bytes(fmt).decode('ascii')}" for fmt in QImageReader.supportedImageFormats())
 
 
 class SourcePanel(QWidget):
-    """Choose a microscope camera or browse a folder for saved images."""
+    """Choose a microscope camera or browse a folder for saved images.
+
+    The browser starts in the system Pictures directory when it is available.
+
+    Attributes:
+        image_chosen (pyqtSignal):
+            Emits the path of an image selected from the browser.
+        live_requested (pyqtSignal):
+            Emitted when the user asks to start the live feed.
+        capture_requested (pyqtSignal):
+            Emitted when the user asks to capture the current frame.
+        camera (QComboBox):
+            Available camera names with their device descriptors.
+        live (QPushButton):
+            Start-live-feed button.
+        capture (QPushButton):
+            Capture-frame button.
+        file_model (QFileSystemModel):
+            Model for browsing supported image formats.
+        tree (QTreeView):
+            Folder and image browser.
+        folder (QLabel):
+            Name of the currently browsed folder.
+        root_path (Path):
+            Directory displayed by the browser.
+    """
 
     image_chosen = pyqtSignal(str)
     live_requested = pyqtSignal()
@@ -42,9 +70,7 @@ class SourcePanel(QWidget):
         super().__init__()
         self.camera = QComboBox()
         self.camera.setAccessibleName("Camera")
-        self.camera.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
+        self.camera.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.camera.setMinimumContentsLength(12)
         self.live = QPushButton("Start live feed")
         self.capture = QPushButton("Capture frame")
@@ -53,9 +79,7 @@ class SourcePanel(QWidget):
         self.capture.setEnabled(False)
 
         self.file_model = QFileSystemModel(self)
-        self.file_model.setFilter(
-            QDir.Filter.AllDirs | QDir.Filter.Files | QDir.Filter.NoDotAndDotDot
-        )
+        self.file_model.setFilter(QDir.Filter.AllDirs | QDir.Filter.Files | QDir.Filter.NoDotAndDotDot)
         self.file_model.setNameFilters(_image_patterns())
         self.file_model.setNameFilterDisables(False)
         self.tree = QTreeView()
@@ -70,12 +94,8 @@ class SourcePanel(QWidget):
         self.folder.setTextFormat(Qt.TextFormat.PlainText)
         browse = QPushButton("Choose folder…")
         browse.clicked.connect(self._browse_folder)
-        pictures = QStandardPaths.writableLocation(
-            QStandardPaths.StandardLocation.PicturesLocation
-        )
-        self.root_path = (
-            Path(pictures) if pictures and Path(pictures).is_dir() else Path.home()
-        )
+        pictures = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.PicturesLocation)
+        self.root_path = Path(pictures) if pictures and Path(pictures).is_dir() else Path.home()
         self.set_root(self.root_path)
 
         camera_group = QGroupBox("Live camera")
@@ -93,16 +113,18 @@ class SourcePanel(QWidget):
         layout.addWidget(files_group, stretch=1)
 
     def update_cameras(self, devices: list[QCameraDevice]) -> None:
+        """Populate the camera selector and retain its selection when possible.
+
+        Args:
+            devices (list[QCameraDevice]):
+                Video inputs available to the capture interface.
+        """
         old = self.camera.currentData()
         self.camera.clear()
         selected_id = old.id() if old is not None else None
         for device in devices:
             self.camera.addItem(device.description(), device)
-            preferred = (
-                device.isDefault()
-                if selected_id is None
-                else selected_id == device.id()
-            )
+            preferred = device.isDefault() if selected_id is None else selected_id == device.id()
             if preferred:
                 self.camera.setCurrentIndex(self.camera.count() - 1)
         if not devices:
@@ -111,36 +133,61 @@ class SourcePanel(QWidget):
         self.camera.setEnabled(bool(devices))
 
     def set_root(self, path: Path) -> None:
+        """Set the directory displayed by the image browser.
+
+        Args:
+            path (Path):
+                Directory to use as the browser root.
+        """
         self.root_path = path
         self.folder.setText(path.name or str(path))
         self.folder.setToolTip(str(path))
         self.tree.setRootIndex(self.file_model.setRootPath(str(path)))
 
     def open_dialog(self) -> str:
+        """Prompt for an image file in the current source directory.
+
+        Returns:
+            (str):
+                The selected filename, or an empty string if cancelled.
+        """
         filter_text = "Images (" + " ".join(_image_patterns()) + ");;All files (*)"
-        path, _ = QFileDialog.getOpenFileName(
-            self, "Open microscope image", str(self.root_path), filter_text
-        )
+        path, _ = QFileDialog.getOpenFileName(self, "Open microscope image", str(self.root_path), filter_text)
         return path
 
     def _browse_folder(self) -> None:
-        folder = QFileDialog.getExistingDirectory(
-            self, "Choose image folder", str(self.root_path)
-        )
+        """Prompt for a new directory to show in the file browser."""
+        folder = QFileDialog.getExistingDirectory(self, "Choose image folder", str(self.root_path))
         if folder:
             self.set_root(Path(folder))
 
     def _select_file(self, index) -> None:
+        """Emit the selected path if the model index identifies a file."""
         if index.isValid() and not self.file_model.isDir(index):
             self.image_chosen.emit(self.file_model.filePath(index))
 
 
 class LinearCalibrationDialog(QDialog):
-    """Convert a measured image length to a scale using a known length."""
+    """Convert a measured image length to a scale using a known length.
 
-    def __init__(
-        self, pixel_length: float, scale_range: tuple[float, float], parent: QWidget
-    ) -> None:
+    Args:
+        pixel_length (float):
+            Distance between the marked endpoints in image pixels.
+        scale_range (tuple[float, float]):
+            Minimum and maximum permitted scale in pixels per centimetre.
+        parent (QWidget):
+            Widget that owns the dialog.
+
+    Attributes:
+        length (QDoubleSpinBox):
+            Physical feature length in centimetres.
+        buttons (QDialogButtonBox):
+            Accept and cancel controls. Acceptance requires a valid scale.
+        pixels_per_centimetre (float):
+            Scale calculated from the marked endpoints and entered length.
+    """
+
+    def __init__(self, pixel_length: float, scale_range: tuple[float, float], parent: QWidget) -> None:
         super().__init__(parent)
         self.setWindowTitle("Calibrate from Linear Feature")
         self._pixel_length = pixel_length
@@ -153,9 +200,7 @@ class LinearCalibrationDialog(QDialog):
         self.length.setSpecialValueText("Enter length")
         self._scale_label = QLabel()
         self._scale_label.setWordWrap(True)
-        self.buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
+        self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         self.length.valueChanged.connect(self._update_scale)
@@ -171,10 +216,17 @@ class LinearCalibrationDialog(QDialog):
 
     @property
     def pixels_per_centimetre(self) -> float:
+        """Calculate the image scale from the entered length.
+
+        Returns:
+            (float):
+                Pixels per centimetre, or zero until a length is given.
+        """
         length = self.length.value()
         return self._pixel_length / length if length else 0
 
     def _update_scale(self) -> None:
+        """Preview the scale and enable acceptance when it is valid."""
         scale = self.pixels_per_centimetre
         low, high = self._scale_range
         valid = low <= scale <= high
@@ -188,12 +240,66 @@ class LinearCalibrationDialog(QDialog):
 
 
 class ControlsPanel(QWidget):
-    """Control the display and show the accepted measurements."""
+    """Present display adjustments, selection controls and measured totals.
+
+    Attributes:
+        display_changed (pyqtSignal):
+            Emitted when an individual adjustment slider changes.
+        brightness (QSlider):
+            Brightness control.
+        contrast (QSlider):
+            Contrast control.
+        hue (QSlider):
+            Hue rotation in degrees.
+        saturation (QSlider):
+            Saturation control.
+        cyan_red (QSlider):
+            Red channel gain control.
+        magenta_green (QSlider):
+            Green channel gain control.
+        yellow_blue (QSlider):
+            Blue channel gain control.
+        scale (QDoubleSpinBox):
+            Image calibration in pixels per centimetre.
+        pixels (QLabel):
+            Number of included pixels.
+        area (QLabel):
+            Calibrated area or guidance to enter a scale.
+        selection_tool (QComboBox):
+            Point, rectangle, ellipse or polygon tool selector.
+        preview (QLabel):
+            Trial pixel count and selection guidance.
+        dilate (QToolButton):
+            Grow the current colour preview.
+        erode (QToolButton):
+            Shrink the current colour preview.
+        accept (QToolButton):
+            Commit the preview as an included region.
+        exclude (QToolButton):
+            Commit the preview as an excluded region.
+        remove (QToolButton):
+            Remove the region being edited or discard the preview.
+        cancel (QToolButton):
+            Cancel the active selection or calibration action.
+        display_tabs (QTabWidget):
+            Tone, hue and saturation, and colour balance tabs.
+        auto_colour_button (QPushButton):
+            Fit automatic colour correction to the trial selection.
+        reset_display_button (QPushButton):
+            Reset manual and automatic display adjustments.
+    """
+
+    display_changed = pyqtSignal()
 
     def __init__(self) -> None:
         super().__init__()
         self.brightness = self._slider("Brightness")
         self.contrast = self._slider("Contrast")
+        self.hue = self._slider("Hue", limit=180, unit="°")
+        self.saturation = self._slider("Saturation")
+        self.cyan_red = self._slider("Cyan / Red")
+        self.magenta_green = self._slider("Magenta / Green")
+        self.yellow_blue = self._slider("Yellow / Blue")
         self.scale = QDoubleSpinBox()
         self.scale.setAccessibleName("Scale in pixels per centimetre")
         self.scale.setDecimals(2)
@@ -229,12 +335,27 @@ class ControlsPanel(QWidget):
         buttons.addStretch()
 
         display = QGroupBox("Display adjustments")
-        display_layout = QFormLayout(display)
-        display_layout.addRow("&Brightness", self.brightness)
-        display_layout.addRow("&Contrast", self.contrast)
-        reset = QPushButton("Reset display")
-        reset.clicked.connect(self.reset_display)
-        display_layout.addRow(reset)
+        display_layout = QVBoxLayout(display)
+        self.display_tabs = QTabWidget()
+        tabs = (
+            ("Tone", (self.brightness, self.contrast)),
+            ("Hue / Saturation", (self.hue, self.saturation)),
+            ("Colour balance", (self.cyan_red, self.magenta_green, self.yellow_blue)),
+        )
+        self._display_sliders = tuple(slider for _, sliders in tabs for slider in sliders)
+        for title, sliders in tabs:
+            page = QWidget()
+            form = QFormLayout(page)
+            for slider in sliders:
+                form.addRow(f"&{slider.accessibleName()}", slider)
+            self.display_tabs.addTab(page, title)
+        self.auto_colour_button = QPushButton("Auto-colour correct")
+        self.auto_colour_button.setToolTip("Use the trial selection to stretch colours across the whole image.")
+        self.reset_display_button = QPushButton("Reset display")
+        display_layout.addWidget(self.display_tabs)
+        display_layout.addWidget(self.auto_colour_button)
+        display_layout.addWidget(self.reset_display_button)
+
         calibration = QGroupBox("Calibration")
         QFormLayout(calibration).addRow("&Scale", self.scale)
         selection = QGroupBox("Selection")
@@ -254,18 +375,25 @@ class ControlsPanel(QWidget):
             layout.addWidget(group)
         layout.addStretch()
 
-    @staticmethod
-    def _slider(name: str) -> QSlider:
+    def _slider(self, name: str, *, limit: int = 100, unit: str = "") -> QSlider:
+        """Build a centred slider with a value tooltip and change signal."""
         slider = QSlider(Qt.Orientation.Horizontal)
-        slider.setRange(-100, 100)
+        slider.setRange(-limit, limit)
         slider.setAccessibleName(name)
-        slider.setValue(0)
-        slider.valueChanged.connect(
-            lambda value: slider.setToolTip(f"{name} {value:+d}")
-        )
-        slider.setToolTip(f"{name} +0")
+        slider.valueChanged.connect(lambda value: slider.setToolTip(f"{name} {value:+d}{unit}"))
+        slider.valueChanged.connect(self.display_changed)
+        slider.setToolTip(f"{name} +0{unit}")
         return slider
 
-    def reset_display(self) -> None:
-        self.brightness.setValue(0)
-        self.contrast.setValue(0)
+    def reset_display(self) -> bool:
+        """Reset the sliders as a group without emitting a display change.
+
+        Returns:
+            (bool):
+                Whether at least one slider value changed.
+        """
+        changed = any(slider.value() for slider in self._display_sliders)
+        with QSignalBlocker(self):
+            for slider in self._display_sliders:
+                slider.setValue(0)
+        return changed
