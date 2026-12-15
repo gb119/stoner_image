@@ -11,7 +11,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from PyQt6.QtCore import QLibraryInfo, QSettings, Qt, QTimer
-from PyQt6.QtGui import QAction, QImageReader, QKeySequence, QPalette
+from PyQt6.QtGui import QAction, QIcon, QImageReader, QKeySequence, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from . import APP_ICON, APP_USER_MODEL_ID
 from .adjustments import ColourCorrection, adjust_display
 from .appearance import (
     THEME_MODES,
@@ -726,10 +727,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=version("stoner-image"))
     args = parser.parse_args(argv)
     if sys.platform == "win32":
+        from ctypes import OleDLL
+
+        OleDLL("shell32").SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
         plugins = Path(QLibraryInfo.path(QLibraryInfo.LibraryPath.PluginsPath))
         if (plugins / "multimedia" / "windowsmediaplugin.dll").is_file():
             os.environ.setdefault("QT_MEDIA_BACKEND", "windows")
     application = QApplication([parser.prog])
+    application.setWindowIcon(QIcon(str(APP_ICON)))
     settings = QSettings(*SETTINGS_ID)
     if font_size := font_size_preference(settings):
         font = application.font()

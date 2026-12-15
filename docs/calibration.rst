@@ -1,0 +1,30 @@
+Calibrate and read the projected area
+=====================================
+
+Set the image scale
+-------------------
+
+Open a saved image or capture a frame. Calibrate at the same magnification and
+image size as the image you want to measure. If you resample an image or change
+the magnification, use a scale that matches the resulting image.
+
+If you know the scale, enter it in **Calibration → Scale** in pixels per
+centimetre (px/cm). For example, 250 pixels spanning 0.50 cm give 500 px/cm.
+
+To use a known length visible in the image:
+
+1. Choose :menuselection:`Calibrate --> From Linear Feature`.
+2. Click the two ends of the feature, such as a scale bar or a marked division
+   on a calibration target.
+3. Enter the physical length in **centimetres** and check the calculated
+   scale. For a 1 mm feature, enter 0.10 cm.
+4. Click **OK** to apply the scale, or cancel to retain the previous value.
+
+Read the result
+---------------
+
+**Accepted area** shows the included pixel count and, once calibrated, the
+projected area in cm². The area is the included pixel count divided by the
+square of the scale in px/cm. If 10,000 pixels are included at 500 px/cm, the
+area is 0.04 cm². A trial shown in amber contributes to the total when you
+accept it. Regions committed as exclusions do not contribute.

@@ -1,0 +1,39 @@
+Stoner Image user guide
+=======================
+
+Stoner Image measures projected areas in digital microscope images. Open a
+saved image or capture a video frame, calibrate the image scale and select the
+areas you want to measure.
+
+The application is designed for irregular thin films whose colour differs
+only slightly from the underlying substrate. For a film of uniform thickness,
+multiply the projected area by the thickness to estimate its volume. Divide
+its magnetic moment by that volume, using consistent units, to find the
+average magnetisation.
+
+Start with :doc:`installation` and try :doc:`quickstart` using the downloadable
+practice image. When working on your own images, see :doc:`calibration`,
+:doc:`selecting_regions` and :doc:`display_adjustments`.
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Getting started
+
+   installation
+   quickstart
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Measuring a sample
+
+   calibration
+   selecting_regions
+   display_adjustments
+   saving_images
+
+.. toctree::
+   :maxdepth: 2
+   :caption: Reference
+
+   troubleshooting
+   shortcuts

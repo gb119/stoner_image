@@ -1,0 +1,54 @@
+Select the film and exclude unwanted regions
+============================================
+
+Choose a selection tool
+-----------------------
+
+.. list-table:: Selection tools
+   :header-rows: 1
+   :widths: 25 75
+
+   * - Tool
+     - What to do
+   * - **Point**
+     - Click a representative film pixel to preview a connected colour match.
+   * - **Rectangle ROI** or **Ellipse ROI**
+     - Drag over a representative patch of the film to sample its colours.
+       The match can extend beyond the sampled region of interest (ROI).
+   * - **Polygon**
+     - Click around the film boundary. Click the first vertex again or press
+       :kbd:`C` to close the outline and fill its interior. This tool selects
+       by geometry alone. Press :kbd:`Esc` to cancel an open outline.
+
+The amber overlay is the trial selection. For colour matching, every selected
+pixel must satisfy the red, green, blue and greyscale ranges and be connected
+to the seed through shared pixel edges. If you sample a rectangle or ellipse,
+Stoner Image shows the unclaimed pixels in the sample histograms. It sets the
+initial ranges after trimming up to 5% of pixels from each tail of each
+channel and picks an eligible seed near the centre of the sampled shape.
+
+Refine a colour match
+---------------------
+
+* The marker on each histogram shows the seed intensity. Drag an edge of the
+  shaded band to change one limit, or drag inside the band to move both.
+  The logarithmic count scale helps you spot small peaks.
+* Press :kbd:`+` to grow the trial by one pixel along shared edges, or
+  :kbd:`-` to shrink it. To close small holes, grow the trial as far as needed
+  and then shrink it by the same number of steps. Adjusting a histogram band
+  recalculates the colour match from the seed.
+* If the film and the substrate have similar colours, see
+  :doc:`display_adjustments` for a way to increase contrast before selecting.
+
+Commit or edit a region
+-----------------------
+
+Press :kbd:`Enter` to include the trial in **Accepted area**. The region turns
+teal. Press :kbd:`Shift+Enter` to commit it as a purple exclusion, which is
+useful for substrate or contamination. Both included and excluded pixels are
+reserved, so a later colour match cannot grow through either kind of region.
+
+Use **Point** to click a committed region and reopen it. For colour-matched
+regions you can refine the histogram bands. Press :kbd:`Enter` or
+:kbd:`Shift+Enter` to commit the edit, :kbd:`Esc` to cancel it, or :kbd:`Delete`
+to remove the reopened region.

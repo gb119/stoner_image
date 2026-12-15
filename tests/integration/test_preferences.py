@@ -39,6 +39,7 @@ def test_font_size_is_saved_and_applied_at_startup(
 ):
     """Verify that an accepted font size takes effect at the next launch."""
     original_font = qapp.font()
+    original_icon = qapp.windowIcon()
     new_size = 18 if original_font.pointSize() != 18 else 22
     dialog = open_preferences(qtbot, window)
     assert dialog.font_size.currentText() == "System default"
@@ -64,6 +65,7 @@ def test_font_size_is_saved_and_applied_at_startup(
         assert isinstance(started, MainWindow)
         managed_qt_widget(started)
         assert started.source_caption.font().pointSize() == new_size
+        assert {16, 32, 256} <= {size.width() for size in started.windowIcon().availableSizes()}
         started.close()
         return 0
 
@@ -72,6 +74,7 @@ def test_font_size_is_saved_and_applied_at_startup(
         assert app.main([]) == 0
     finally:
         qapp.setFont(original_font)
+        qapp.setWindowIcon(original_icon)
 
 
 def open_preferences(qtbot, window):

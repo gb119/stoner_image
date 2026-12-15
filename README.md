@@ -1,7 +1,19 @@
 # Stoner Image
 
-Stoner Image measures the projected area of thin films in microscope images. It
-can open saved images or capture a frame from a camera exposed to Windows.
+Stoner Image measures the projected area of objects in digital microscope images.
+It can open saved images or capture a frame from a camera available to Windows.
+Set the image scale by entering a value in pixels per centimetre or by marking
+the endpoints of a feature of known length.
+
+The application was developed to measure thin films grown on substrates. Its
+selection tools help identify irregularly shaped films whose shade differs only
+slightly from the surrounding substrate. For a film of uniform thickness, multiply
+the measured area by the thickness to estimate the film volume. Dividing the
+measured magnetic moment by that volume gives the film's average magnetisation.
+
+The [user guide](docs/) includes a practice image and step-by-step instructions
+for calibrating an image, separating the film from the substrate and reading
+the measured area.
 
 ## Install with Miniforge
 
@@ -14,7 +26,7 @@ conda run -n stoner_image python -m pip install -e . `
 conda run -n stoner_image python -m stoner_image
 ```
 
-To open an image directly, append its path to the launch command. On Windows the
+To open an image directly, append its path to the launch command. On Windows, the
 application selects the [Qt Windows Media Foundation backend][qt-multimedia]
 when that plugin is present. Windows must expose the microscope as a camera. In
 Windows **Settings → Privacy & security → Camera**, enable camera access for
@@ -30,7 +42,25 @@ resolution, including display adjustments. **Copy Image with Selection**
 (Ctrl+V) opens a clipboard image as a fresh measurement source and resets the
 display adjustments for that image.
 
+### Windows Start menu and taskbar
+
+After installing Stoner Image, run the shortcut installer from the repository
+in a Miniforge PowerShell session with `CONDA_EXE` set.
+
+```powershell
+.\scripts\install_windows_start_menu.ps1
+```
+
+Open **Stoner Image** from the Start menu or pin that shortcut to the taskbar.
+The shortcut launches the `stoner_image` Conda environment and uses the installed
+application icon. Run the installer again if you move the checkout or environment.
+
 ## Measure a film
+
+Start with an image that shows the film boundary and some surrounding substrate.
+Calibrate the image, then use colour matching or trace an outline to select the
+film. You can include several regions in the area measurement and exclude regions
+that belong to the substrate.
 
 1. Choose a folder in **Saved images** and select an image, or choose a camera,
    start the live feed, and click **Capture frame**. **File → Save image as PNG**
@@ -50,8 +80,8 @@ display adjustments for that image.
    available pixels inside it. Press **Esc** to cancel an open outline.
 4. The white lines mark the seed's intensities in the red, green, blue, and
    greyscale histograms. The logarithmic count scale makes small peaks easier to
-   see. Drag either edge of a shaded range to change its limits.
-   The cursor shows whether the drag moves the whole band or resizes one edge.
+   see. Drag either edge of a shaded range to change its limits. The cursor shows
+   whether the drag moves the whole band or resizes one edge.
    The amber overlay previews pixels satisfying all four ranges and connected to
    the seed through shared pixel edges, including matches beyond the ROI.
    Polygon previews use the outline alone, independently of colour and
@@ -59,35 +89,55 @@ display adjustments for that image.
 5. Press **Enter** to accept the preview in teal and count it towards the area.
    Press **Shift+Enter** (or choose **Selection → Exclude**) to accept it in
    purple and omit its pixels from the area. Click or draw elsewhere to add
-   another region. Both kinds of accepted region block pixels and paths from
-   being reused in a new match.
-6. Use **Point** to reopen an accepted region. For colour-based regions you can
+   another region. Included and excluded regions both reserve their pixels and
+   block the growth of later matches.
+6. Use **Point** to reopen an accepted region. For colour-based regions, you can
    edit the original seed's ranges. Press **Enter** to include the region or
    **Shift+Enter** to exclude it. Press **Esc** to cancel or **Delete** to remove it.
 
 Before accepting a colour-matched preview, press `+` to dilate or `-` to erode it
-by one pixel along shared edges. To close small holes, apply as many dilations as needed,
-then apply the same number of erosions to bring the outside edge back in. This
-can also smooth narrow concavities. Changing a histogram range recomputes the
-preview from the seed and the new ranges.
+by one pixel along shared edges. To close small holes, apply as many dilations
+as needed, then apply the same number of erosions to bring the outside edge back
+in. This can also smooth narrow concavities. Changing a histogram range
+recalculates the preview from the seed and the new ranges.
 
-**Accepted area** sums the included pixels and divides by the square of the
-scale to report cm². Under **Display adjustments**, use **Tone** for brightness
-and contrast, **Hue / Saturation** for colour and saturation, or **Colour
-balance** for cyan–red, magenta–green, and yellow–blue adjustments. To separate
-similar colours, make a trial selection that includes the colours of interest,
-then click **Auto-colour correct**. The correction uses the original pixel
-values inside the trial to stretch RGB and greyscale contrast across the whole
-image. Manual sliders are applied after the correction. **Reset display** clears
-the correction and all three tabs. The preview, selection, histograms, and saved
-PNGs use the same adjusted pixels. Auto-colour correction keeps the trial mask
-and updates its histogram ranges. Manual adjustments update the colour-matching
-preview using its current ranges. Accepted areas retain their selected pixels.
+### Improve separation between film and substrate
+
+If the film and substrate have similar shades, make a trial selection that
+includes both and click **Auto-colour correct**. The correction uses the original
+pixels in the trial to stretch RGB and greyscale contrast across the whole image.
+It keeps the trial selection and updates its histogram ranges.
+
+Under **Display adjustments**, use **Tone** for brightness and contrast,
+**Hue / Saturation** for colour and saturation, or **Colour balance** for
+cyan–red, magenta–green, and yellow–blue adjustments. Manual sliders apply after
+the automatic correction and update the colour-matching preview using its current
+ranges. **Reset display** clears the correction and the adjustments on all three
+tabs. Accepted regions retain their selected pixels.
+
+### Read the measured area
+
+**Accepted area** divides the included pixel count by the square of the scale
+in pixels per centimetre to report the projected film area in cm².
+
+The preview, selection, histograms, and saved PNGs use the same adjusted pixels.
 Use **Copy Image with Selection** to include overlays in the clipboard image.
 Images decoded by Qt at a higher bit depth are converted to 8-bit RGB. Selection
-and calibration are session state.
+and calibration are stored for the current session.
 
 ## Develop and package
+
+Build the Sphinx user guide locally with the documentation dependencies.
+
+```powershell
+conda activate stoner_image
+conda install -c conda-forge "sphinx>=8.0" "sphinx-better-theme>=0.1.5"
+python -m sphinx -n -W -b html docs docs/_build/html
+```
+
+Open `docs/_build/html/index.html` after the build. The documentation workflow
+checks pull requests and publishes documentation changes from `main` when the
+repository's Pages source is set to **GitHub Actions**.
 
 ```powershell
 $env:QT_QPA_PLATFORM = 'offscreen'
@@ -104,9 +154,8 @@ conda run -n stoner_image conda-build conda-recipe `
 
 The Conda recipe builds from the current Git commit. GitHub Actions tests the
 application on Windows and uploads the wheel, source distribution, and Conda
-package as workflow artifacts. Install the generated Conda package with
-`conda install -c conda-forge <path-to-package.conda>` or the wheel with
-`python -m pip install <path-to-package.whl>`.
+package as workflow artifacts. The [installation guide](docs/installation.rst)
+covers both the wheel and the Conda package.
 
 To enable [Codacy coverage reporting][codacy], add the GitHub repository to Codacy
 and store its project token as the GitHub Actions secret `CODACY_PROJECT_TOKEN`.
