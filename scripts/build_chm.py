@@ -31,16 +31,33 @@ def _find_compiler(explicit: str | None) -> Path:
     raise FileNotFoundError("Install HTML Help Workshop or pass --hhc PATH_TO_HHC.EXE.")
 
 
+def _compiler_workspace() -> tempfile.TemporaryDirectory:
+    """Create a writable workspace outside the checkout for HTML Help Workshop."""
+    candidates = [Path(tempfile.gettempdir())]
+    if local_appdata := os.environ.get("LOCALAPPDATA"):
+        candidates.append(Path(local_appdata) / "Temp")
+    candidates.append(Path.home())
+    for candidate in candidates:
+        try:
+            parent = candidate.resolve()
+            # HTML Help Workshop can drop dot-prefixed components from its paths.
+            if parent.is_relative_to(ROOT) or any(part.startswith(".") for part in parent.parts):
+                continue
+            return tempfile.TemporaryDirectory(prefix="stoner-image-help-", dir=parent)
+        except OSError:
+            continue
+    raise OSError("Set TEMP to a writable directory outside the checkout with no dot-prefixed path components.")
+
+
 def _build_chm(compiler: Path) -> Path:
-    """Build fresh Sphinx output and replace the bundled CHM after validation."""
-    output = ROOT / "docs" / "_build" / "htmlhelp"
-    output.mkdir(parents=True, exist_ok=True)
+    """Compile outside the checkout and replace the bundled CHM after validation."""
     staged = ROOT / "src" / "stoner_image" / "help" / f"{BASENAME}.chm"
-    with tempfile.TemporaryDirectory(dir=output) as temporary:
+    with _compiler_workspace() as temporary:
         work = Path(temporary)
         # The build tools receive fixed arguments without a command shell.
         subprocess.run(  # nosec B603
             [sys.executable, "-m", "sphinx", "-n", "-W", "-b", "htmlhelp", str(ROOT / "docs"), str(work)],
+            cwd=work,
             check=True,
         )
         # Run the installed compiler chosen by the build operator with a fixed project filename.
@@ -54,7 +71,11 @@ def _build_chm(compiler: Path) -> Path:
             if stream.read(4) != b"ITSF":
                 raise RuntimeError("HTML Help compiler did not produce a valid CHM header.")
         staged.parent.mkdir(parents=True, exist_ok=True)
-        compiled.replace(staged)
+        # Copy first because the checkout and the compiler workspace may be on different drives.
+        with tempfile.TemporaryDirectory(prefix="chm-stage-", dir=staged.parent) as staging:
+            pending = Path(staging) / staged.name
+            shutil.copyfile(compiled, pending)
+            pending.replace(staged)
     return staged
 
 

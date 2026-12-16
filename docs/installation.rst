@@ -4,9 +4,10 @@ Install and open Stoner Image
 Install on Windows
 ------------------
 
-Install `Miniforge <https://github.com/conda-forge/miniforge#miniforge>`_ and
-open a Miniforge Prompt. Create an environment with the `Stoner Image Conda
-package`_ from ``phygbu``. Conda obtains its dependencies from ``conda-forge``.
+Use a Conda-based Python distribution such as `Anaconda`_ or `Miniforge`_.
+Open a terminal with ``conda`` available and create an environment with the
+`Stoner Image Conda package`_ from ``phygbu``. Conda obtains its dependencies
+from ``conda-forge``.
 
 .. code-block:: powershell
 
@@ -56,8 +57,8 @@ Open a saved image or camera frame
 Start menu and taskbar
 ----------------------
 
-If you have a repository checkout, open PowerShell from that directory in a
-Miniforge session with ``CONDA_EXE`` set. Run the installer for your Windows
+If you have a repository checkout, open PowerShell from that directory with
+``CONDA_EXE`` set to your Conda executable. Run the installer for your Windows
 account.
 
 .. code-block:: powershell
@@ -86,3 +87,5 @@ and copyright. Open **MIT License** in that dialog to read the licence.
 
 .. _Packages workflow: https://github.com/gb119/stoner_image/actions/workflows/packages.yml
 .. _Stoner Image Conda package: https://anaconda.org/phygbu/stoner_image
+.. _Anaconda: https://www.anaconda.com/docs/getting-started/installation
+.. _Miniforge: https://github.com/conda-forge/miniforge#miniforge

@@ -22,9 +22,11 @@ image with a known area, and dark-mode screenshots of the measurement workflow.
 
 ![Stoner Image in dark mode showing the microscope image, colour histograms and Curves tab][app-screenshot]
 
-## Install with Miniforge
+## Install with Conda
 
-In a Miniforge Prompt, install the released package from the `phygbu` channel.
+Use a Conda-based Python distribution such as [Anaconda][anaconda] or
+[Miniforge][miniforge]. Open a terminal with `conda` available and install the
+released package from the `phygbu` channel.
 
 ```powershell
 conda create -n stoner_image -c phygbu -c conda-forge python=3.13 stoner_image
@@ -51,7 +53,7 @@ display adjustments for that image.
 ### Windows Start menu and taskbar
 
 After installing Stoner Image, run the shortcut installer from the repository
-in a Miniforge PowerShell session with `CONDA_EXE` set.
+in a PowerShell session with `CONDA_EXE` set to your Conda executable.
 
 ```powershell
 .\scripts\install_windows_start_menu.ps1
@@ -199,6 +201,8 @@ Copyright © 2026 University of Leeds. Stoner Image is released under the [MIT L
 [docs-badge]: https://github.com/gb119/stoner_image/actions/workflows/docs.yml/badge.svg?branch=main
 [published-docs]: https://gb119.github.io/stoner_image/index.html
 [app-screenshot]: docs/_examples/walkthrough-curves-dark.png
+[anaconda]: https://www.anaconda.com/docs/getting-started/installation
+[miniforge]: https://github.com/conda-forge/miniforge#miniforge
 [pypi-version-badge]: https://img.shields.io/pypi/v/stoner-image
 [pypi-package]: https://pypi.org/project/stoner-image/
 [conda-version-badge]: https://img.shields.io/conda/v/phygbu/stoner_image?label=conda
