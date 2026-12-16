@@ -17,8 +17,9 @@ slightly from the surrounding substrate. For a film of uniform thickness, multip
 the measured area by the thickness to estimate the film volume. Dividing the
 measured magnetic moment by that volume gives the film's average magnetisation.
 
-The [user guide](docs/) includes a real film and substrate image, a synthetic
-image with a known area, and dark-mode screenshots of the measurement workflow.
+The [user guide][published-docs] includes a real film and substrate image,
+a synthetic image with a known area, and dark-mode screenshots of the
+measurement workflow.
 
 ![Stoner Image in dark mode showing the microscope image, colour histograms and Curves tab][app-screenshot]
 
