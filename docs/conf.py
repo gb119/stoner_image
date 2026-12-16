@@ -8,7 +8,7 @@ from sphinx.application import Sphinx
 
 project = "Stoner Image"
 author = "Gavin Burnell"
-copyright = "2026 University of Leeds"
+project_copyright = "2026 University of Leeds"
 with (Path(__file__).resolve().parents[1] / "pyproject.toml").open("rb") as project_file:
     release = tomllib.load(project_file)["project"]["version"]
 

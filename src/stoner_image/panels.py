@@ -466,13 +466,6 @@ class ControlsPanel(QWidget):
 
     def __init__(self) -> None:
         super().__init__()
-        self.brightness = self._slider("Brightness")
-        self.contrast = self._slider("Contrast")
-        self.hue = self._slider("Hue", limit=180, unit="°")
-        self.saturation = self._slider("Saturation")
-        self.cyan_red = self._slider("Cyan / Red")
-        self.magenta_green = self._slider("Magenta / Green")
-        self.yellow_blue = self._slider("Yellow / Blue")
         self.scale = QDoubleSpinBox()
         self.scale.setAccessibleName("Scale in pixels per centimetre")
         self.scale.setDecimals(2)
@@ -510,6 +503,34 @@ class ControlsPanel(QWidget):
             buttons.addWidget(button)
         buttons.addStretch()
 
+        self._build_display_adjustments()
+        calibration = QGroupBox("Calibration")
+        QFormLayout(calibration).addRow("&Scale", self.scale)
+        selection = QGroupBox("Selection")
+        selection_layout = QVBoxLayout(selection)
+        selection_layout.addWidget(self.selection_tool)
+        selection_layout.addWidget(self._brush_size)
+        selection_layout.addWidget(self.preview)
+        selection_layout.addLayout(morphology)
+        selection_layout.addLayout(buttons)
+        measurement = QGroupBox("Accepted area")
+        measurement_layout = QVBoxLayout(measurement)
+        measurement_layout.addWidget(self.pixels)
+        measurement_layout.addWidget(self.area)
+        layout = QVBoxLayout(self)
+        for group in (self.display_adjustments, calibration, selection, measurement):
+            layout.addWidget(group)
+        layout.addStretch()
+
+    def _build_display_adjustments(self) -> None:
+        """Build the slider and curve tabs with the shared correction controls."""
+        self.brightness = self._slider("Brightness")
+        self.contrast = self._slider("Contrast")
+        self.hue = self._slider("Hue", limit=180, unit="°")
+        self.saturation = self._slider("Saturation")
+        self.cyan_red = self._slider("Cyan / Red")
+        self.magenta_green = self._slider("Magenta / Green")
+        self.yellow_blue = self._slider("Yellow / Blue")
         self.display_adjustments = QGroupBox("Display adjustments")
         display_layout = QVBoxLayout(self.display_adjustments)
         self.display_tabs = QTabWidget()
@@ -553,24 +574,6 @@ class ControlsPanel(QWidget):
         display_layout.addWidget(self.display_tabs)
         display_layout.addWidget(self.auto_colour_button)
         display_layout.addWidget(self.reset_display_button)
-
-        calibration = QGroupBox("Calibration")
-        QFormLayout(calibration).addRow("&Scale", self.scale)
-        selection = QGroupBox("Selection")
-        selection_layout = QVBoxLayout(selection)
-        selection_layout.addWidget(self.selection_tool)
-        selection_layout.addWidget(self._brush_size)
-        selection_layout.addWidget(self.preview)
-        selection_layout.addLayout(morphology)
-        selection_layout.addLayout(buttons)
-        measurement = QGroupBox("Accepted area")
-        measurement_layout = QVBoxLayout(measurement)
-        measurement_layout.addWidget(self.pixels)
-        measurement_layout.addWidget(self.area)
-        layout = QVBoxLayout(self)
-        for group in (self.display_adjustments, calibration, selection, measurement):
-            layout.addWidget(group)
-        layout.addStretch()
 
     def set_selection_enabled(self, enabled: bool) -> None:
         """Enable selection tools and update availability of brush sizing.
