@@ -93,7 +93,12 @@ that belong to the substrate.
 4. The red, green, blue and greyscale histograms share a logarithmic count axis.
    Choose **R**, **G**, **B** or **K** to highlight that channel's band and show
    its seed marker. The other bands stay visible as faint guides. The cursor
-   shows whether a drag moves the active band or resizes it.
+   shows whether a drag moves the active band or resizes it. Click the active
+   button again to dim all four bands and disable dragging. **Ctrl+↑** and
+   **Ctrl+↓** expand and shrink the active band. **Ctrl+←** and **Ctrl+→** move
+   it. These shortcuts edit all four bands when no channel is active.
+   The readout beneath the plot shows each band's inclusive bounds and number
+   of matching intensity levels. **R 88–112 (25 levels)** includes both endpoints.
    The amber overlay previews pixels satisfying all four ranges and connected to
    the seed through shared pixel edges, including matches beyond the ROI.
    Polygon previews use the outline alone, independently of colour and

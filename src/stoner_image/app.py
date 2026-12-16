@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+from functools import partial
 from html import escape
 from importlib.metadata import distribution, version
 from pathlib import Path
@@ -209,6 +210,21 @@ class MainWindow(QMainWindow):
             action.setShortcuts(shortcuts)
         self.dilate_action.setStatusTip("Grow the preview by one pixel.")
         self.erode_action.setStatusTip("Shrink the preview by one pixel.")
+        selection.addSeparator()
+        self._colour_range_actions = (
+            selection.addAction(
+                "Expand colour range", QKeySequence("Ctrl+Up"), partial(self.histograms.adjust_ranges, expand=1)
+            ),
+            selection.addAction(
+                "Reduce colour range", QKeySequence("Ctrl+Down"), partial(self.histograms.adjust_ranges, expand=-1)
+            ),
+            selection.addAction(
+                "Move colour range right", QKeySequence("Ctrl+Right"), partial(self.histograms.adjust_ranges, shift=1)
+            ),
+            selection.addAction(
+                "Move colour range left", QKeySequence("Ctrl+Left"), partial(self.histograms.adjust_ranges, shift=-1)
+            ),
+        )
         selection.addSeparator()
         self.accept_action = QAction("&Accept", self)
         self.accept_action.setShortcuts([QKeySequence("Return"), QKeySequence("Enter")])
@@ -766,6 +782,8 @@ class MainWindow(QMainWindow):
         self.exclude_action.setEnabled(can_modify_preview)
         self.dilate_action.setEnabled(can_morph)
         self.erode_action.setEnabled(can_morph)
+        for action in self._colour_range_actions:
+            action.setEnabled(idle and draft is not None and draft.bounds is not None)
         self.fill_action.setEnabled(can_modify_preview)
         self.remove_action.setEnabled(draft is not None and idle)
         self.cancel_action.setEnabled(draft is not None or not idle)
@@ -784,7 +802,7 @@ class MainWindow(QMainWindow):
             elif draft.seed is None:
                 hint = "Press Enter to include or Shift+Enter to exclude."
             elif count:
-                hint = "Drag the histogram edges to adjust the match."
+                hint = "Adjust the histogram ranges to refine the match."
             else:
                 hint = "Adjust the histogram ranges or choose a new seed."
             return f"{count:,} px in preview\n{hint}"

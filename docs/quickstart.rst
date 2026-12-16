@@ -70,7 +70,9 @@ scale bar.
    The accepted film on the synthetic practice image.
 
 To practise refining the measurement, click the patch again with **Point**.
-The accepted region opens for editing. Drag the edge of a shaded histogram
-range and look at how the amber preview changes. Press :kbd:`Esc` to leave
-the original accepted area in place, or use :doc:`selecting_regions` to commit
-an edit or add another region.
+The accepted region opens for editing. Choose **R** above the histogram.
+Press :kbd:`Ctrl+↑` to expand the red range, then :kbd:`Ctrl+↓` to shrink it.
+Watch the red bounds and level count beneath the plot and the amber preview
+on the image. Click **R** again to dim all four bands, then try the same keys
+to adjust all channels together. Press :kbd:`Esc` to keep the original accepted
+area. See :ref:`refining-colour-match` for the other ways to adjust the bands.

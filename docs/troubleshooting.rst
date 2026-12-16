@@ -22,8 +22,10 @@ The trial selection is empty or spills onto the substrate
 ---------------------------------------------------------
 
 Click a representative film pixel or sample a patch with a rectangle or
-ellipse. Check that the seed marker lies inside each of the four histogram
-bands. Move or resize the bands to refine the match. For a weak colour boundary,
+ellipse. Activate each channel in turn and check that its seed marker lies
+inside its band. If all bands are dim, choose a channel to enable dragging,
+or use the Ctrl+arrow shortcuts to adjust all four bands together. See
+:ref:`refining-colour-match` for the controls. For a weak colour boundary,
 try :doc:`display_adjustments` or trace the film with **Polygon**.
 
 The new font size did not apply

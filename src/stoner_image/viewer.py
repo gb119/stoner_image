@@ -12,7 +12,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 import pyqtgraph as pg
-from PyQt6.QtCore import QEvent, QLineF, QPointF, QRectF, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QLineF, QPointF, QRectF, QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtGui import QMouseEvent, QPainterPath, QPolygonF
 from PyQt6.QtWidgets import (
     QButtonGroup,
@@ -517,6 +517,7 @@ class ChannelHistograms(QWidget):
 
     The plot uses logarithmic counts with a linear intensity axis. The four
     ranges stay visible during a colour trial. The active range can be dragged.
+    With no channel active, all four ranges respond to keyboard edits.
 
     Attributes:
         ranges_changed (pyqtSignal):
@@ -543,16 +544,22 @@ class ChannelHistograms(QWidget):
         self._caption = QLabel(self.CAPTION)
         layout.addWidget(self._caption, 0, 0)
         layout.addWidget(self._plots, 1, 0)
+        self._range_readout = QLabel()
+        self._range_readout.setWordWrap(True)
+        self._range_readout.setToolTip("Inclusive intensity bounds and number of accepted levels for each channel.")
+        layout.addWidget(self._range_readout, 2, 0)
+        layout.setRowStretch(1, 1)
         selector = QWidget()
         selector_layout = QHBoxLayout(selector)
         selector_layout.setContentsMargins(0, 6, 8, 0)
         selector_layout.setSpacing(4)
         self._channel_buttons = QButtonGroup(self)
+        self._channel_buttons.setExclusive(False)
         for index, (letter, name) in enumerate(zip(self.CHANNELS, ("Red", "Green", "Blue", "Greyscale"), strict=True)):
             button = QToolButton()
             button.setText(letter)
             button.setAccessibleName(f"{name} histogram range")
-            button.setToolTip(f"Edit the {name.lower()} range")
+            button.setToolTip(f"Edit the {name.lower()} range. Click again to deselect the channel.")
             button.setCheckable(True)
             side = max(23, button.fontMetrics().height() + 6)
             button.setFixedSize(side, side)
@@ -672,17 +679,33 @@ class ChannelHistograms(QWidget):
         self._setting_ranges = False
         self._selection_visible = True
         self._show_active_range()
+        self._update_range_readout()
+        self._range_readout.show()
 
     def clear_selection(self) -> None:
-        """Hide the displayed range and seed marker."""
+        """Hide the ranges, seed marker and numerical readout."""
         self._selection_visible = False
         self._show_active_range()
+        self._range_readout.hide()
 
-    def _change_active_channel(self, _index: int, checked: bool) -> None:
-        """Switch which histogram range is emphasised and draggable."""
+    def _update_range_readout(self) -> None:
+        """Show each channel's inclusive bounds and accepted level count."""
+        entries = []
+        for channel, (low, high) in zip(self.CHANNELS, self.bounds(), strict=True):
+            count = high - low + 1
+            unit = "level" if count == 1 else "levels"
+            entries.append(f"{channel}\u00a0{low}–{high}\u00a0({count}\u00a0{unit})")
+        self._range_readout.setText("  ·  ".join(entries))
+
+    def _change_active_channel(self, index: int, checked: bool) -> None:
+        """Keep at most one histogram range emphasised and draggable."""
         if checked:
-            self._style_ranges()
-            self._show_active_range()
+            with QSignalBlocker(self._channel_buttons):
+                for button in self._channel_buttons.buttons():
+                    if self._channel_buttons.id(button) != index:
+                        button.setChecked(False)
+        self._style_ranges()
+        self._show_active_range()
 
     def _style_ranges(self) -> None:
         """Draw passive bands more faintly and behind the editable band."""
@@ -765,9 +788,41 @@ class ChannelHistograms(QWidget):
         """
         return tuple(tuple(map(round, item.getRegion())) for item in self._ranges)
 
+    def adjust_ranges(self, *, shift: int = 0, expand: int = 0) -> None:
+        """Edit the active range, or every range when no channel is active.
+
+        Keyword Parameters:
+            shift (int):
+                Signed number of levels by which to move each range. Stop at
+                the intensity limits while preserving its width.
+            expand (int):
+                Signed number of levels to add at each edge before shifting.
+                A range can shrink to a single level.
+        """
+        if not self._selection_visible:
+            return
+        active = self._channel_buttons.checkedId()
+        changed = False
+        for index, (band, (low, high)) in enumerate(zip(self._ranges, self.bounds(), strict=True)):
+            if active not in (-1, index):
+                continue
+            centre = (low + high) // 2
+            lower = max(0, min(low - expand, centre))
+            upper = min(255, max(high + expand, centre))
+            offset = max(-lower, min(shift, 255 - upper))
+            limits = (lower + offset, upper + offset)
+            if limits != (low, high):
+                with QSignalBlocker(band):
+                    band.setRegion(limits)
+                changed = True
+        if changed:
+            self._emit_change()
+
     def _emit_change(self) -> None:
         """Notify callers of a user-driven range edit."""
         if not self._setting_ranges:
+            if self._selection_visible:
+                self._update_range_readout()
             self.ranges_changed.emit()
 
     def closeEvent(self, event) -> None:

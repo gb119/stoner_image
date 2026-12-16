@@ -25,6 +25,12 @@ Keyboard shortcuts
      - Close a polygon outline.
    * - :kbd:`+` / :kbd:`-`
      - Grow or shrink a colour-matched trial by one pixel.
+   * - :kbd:`Ctrl+↑` / :kbd:`Ctrl+↓`
+     - Expand or shrink the active histogram band by one level at each edge.
+       With no channel active, adjust all four bands.
+   * - :kbd:`Ctrl+←` / :kbd:`Ctrl+→`
+     - Move the active histogram band left or right by one level, keeping its
+       width. With no channel active, move all four bands.
    * - :kbd:`Enter`
      - Include the trial in the measured area.
    * - :kbd:`Shift+Enter`

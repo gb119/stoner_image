@@ -376,10 +376,14 @@ def test_histogram_cursor_distinguishes_moving_and_resizing_a_band(qtbot, window
 
 
 def test_histogram_channel_buttons_switch_controls_on_a_shared_plot(qtbot, window):
-    """Keep all channel ranges visible while editing only the active band."""
+    """Allow one editable band or four dimmed bands with mouse editing disabled."""
     window._set_still(np.full((5, 5, 3), [80, 120, 160], dtype=np.uint8), "Film")
-    click_pixel(qtbot, window, 2, 2)
     histogram = window.histograms
+    readout = histogram._range_readout
+    assert not readout.isVisible()
+    click_pixel(qtbot, window, 2, 2)
+    assert readout.isVisible()
+    assert "R 68–92 (25 levels)" in readout.text().replace("\u00a0", " ")
     assert histogram._plot.listDataItems() == histogram._curves
 
     red, _, _, grey = histogram._ranges
@@ -393,9 +397,73 @@ def test_histogram_channel_buttons_switch_controls_on_a_shared_plot(qtbot, windo
     assert grey.zValue() > red.zValue()
     assert grey.brush.color().alpha() > red.brush.color().alpha()
     grey.setRegion((110, 130))
+    assert "K 110–130 (21 levels)" in readout.text().replace("\u00a0", " ")
     qtbot.waitUntil(lambda: window.measurement.draft.bounds[3] == (110, 130))
     assert window.measurement.draft.bounds[0] == (68, 92)
     assert all(curve.isVisible() for curve in histogram._curves)
+
+    qtbot.mouseClick(histogram._channel_buttons.button(3), Qt.MouseButton.LeftButton)
+    assert all(not button.isChecked() for button in histogram._channel_buttons.buttons())
+    assert all(band.isVisible() and not band.movable for band in histogram._ranges)
+    assert not any(line.movable for band in histogram._ranges for line in band.lines)
+    assert not any(marker.isVisible() for marker in histogram._markers)
+    assert len({band.brush.color().alpha() for band in histogram._ranges}) == 1
+    assert readout.isVisible()
+
+    plots = histogram._plots
+    viewport = plots.viewport()
+    start = plots.mapFromScene(grey.mapToScene(grey.boundingRect().center()))
+    end = start + QPoint(40, 0)
+    bounds = histogram.bounds()
+    qtbot.mouseMove(viewport, pos=start)
+    assert viewport.cursor().shape() == Qt.CursorShape.ArrowCursor
+    qtbot.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    qtbot.mouseMove(viewport, pos=end)
+    qtbot.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)
+    assert histogram.bounds() == bounds
+
+    qtbot.mouseClick(histogram._channel_buttons.button(0), Qt.MouseButton.LeftButton)
+    assert red.movable and histogram._markers[0].isVisible()
+    window.cancel_action.trigger()
+    assert not readout.isVisible()
+
+
+def test_histogram_ctrl_arrows_edit_active_or_all_channels(qtbot, window):
+    """Resize and move intensity bands by one level and refresh the colour match."""
+    rgb = np.array([[[100, 100, 100], [113, 100, 100], [113, 113, 113]]], dtype=np.uint8)
+    window._set_still(rgb, "Film")
+    click_pixel(qtbot, window, 0, 0)
+    histogram = window.histograms
+    original = ((88, 112),) * 3 + ((0, 255),)
+
+    def apply_key(key, expected_bounds, pixels):
+        """Verify the keyboard edit and wait for the resulting preview."""
+        qtbot.keyClick(window.image, key, Qt.KeyboardModifier.ControlModifier)
+        assert histogram.bounds() == expected_bounds
+        qtbot.waitUntil(lambda: window.measurement.draft.bounds == expected_bounds)
+        assert window.measurement.draft.mask.sum() == pixels
+
+    apply_key(Qt.Key.Key_Up, ((87, 113), *original[1:]), 2)
+    assert "R 87–113 (27 levels)" in histogram._range_readout.text().replace("\u00a0", " ")
+    apply_key(Qt.Key.Key_Right, ((88, 114), *original[1:]), 2)
+    assert "R 88–114 (27 levels)" in histogram._range_readout.text().replace("\u00a0", " ")
+    apply_key(Qt.Key.Key_Left, ((87, 113), *original[1:]), 2)
+    apply_key(Qt.Key.Key_Down, original, 1)
+
+    red_button = histogram._channel_buttons.button(0)
+    qtbot.mouseClick(red_button, Qt.MouseButton.LeftButton)
+    apply_key(Qt.Key.Key_Up, ((87, 113),) * 3 + ((0, 255),), 3)
+    apply_key(Qt.Key.Key_Down, ((88, 112),) * 3 + ((1, 254),), 1)
+    assert "K 1–254 (254 levels)" in histogram._range_readout.text().replace("\u00a0", " ")
+    apply_key(Qt.Key.Key_Left, ((87, 111),) * 3 + ((0, 253),), 1)
+    apply_key(Qt.Key.Key_Right, ((88, 112),) * 3 + ((1, 254),), 1)
+
+    for band, limits in zip(histogram._ranges, ((0, 1), (254, 255), (0, 255), (100, 100)), strict=True):
+        band.setRegion(limits)
+    apply_key(Qt.Key.Key_Right, ((1, 2), (254, 255), (0, 255), (101, 101)), 0)
+    apply_key(Qt.Key.Key_Down, ((1, 1), (254, 254), (1, 254), (101, 101)), 0)
+    assert "G 254–254 (1 level)" in histogram._range_readout.text().replace("\u00a0", " ")
+    apply_key(Qt.Key.Key_Left, ((0, 0), (253, 253), (0, 253), (100, 100)), 0)
 
 
 def test_paint_erase_and_flood_with_the_selection_toolbar(qtbot, window):

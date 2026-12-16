@@ -37,6 +37,8 @@ Stoner Image shows the unclaimed pixels in the sample histograms. It sets the
 initial ranges after trimming up to 5% of pixels from each tail of each
 channel and picks an eligible seed near the centre of the sampled shape.
 
+.. _refining-colour-match:
+
 Refine a colour match
 ---------------------
 
@@ -44,8 +46,20 @@ Refine a colour match
   **G**, **B** or **K** to highlight that channel's band and show its seed marker.
   The other bands stay visible behind it as faint guides. Drag an edge of the
   active band to change one limit, or drag inside to move both.
-  The cursor indicates whether the drag resizes or moves the band. The
+  The cursor indicates whether the drag resizes or moves the band. Click the
+  active button again to dim all four bands and disable dragging. The
   logarithmic count scale helps you spot small peaks.
+* Press :kbd:`Ctrl+↑` or :kbd:`Ctrl+↓` to expand or shrink the band by one
+  intensity level at each edge. Press :kbd:`Ctrl+←` or :kbd:`Ctrl+→` to move
+  the band by one level without changing its width. The shortcuts act on
+  the active channel, or on all four channels when none is active. Intensity
+  values run from 0 to 255. A band can shrink to a single level, and a move
+  stops at either end of the intensity axis.
+* The readout beneath the histogram shows each band's inclusive bounds and
+  number of matching levels. With **R** active, :kbd:`Ctrl+↑` changes
+  **R 88–112 (25 levels)** to **R 87–113 (27 levels)**. Pressing :kbd:`Ctrl+→`
+  then moves it to **R 88–114 (27 levels)**. Compare the readout with the
+  amber preview as you adjust the match.
 * Press :kbd:`F` or choose :menuselection:`Selection --> Fill holes` to add
   unclaimed pixels in holes that the trial completely encloses.
 * Press :kbd:`+` to grow a colour-matched trial by one pixel along shared edges,
