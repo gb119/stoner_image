@@ -26,10 +26,15 @@ Measure a real film
 
       The purple strip is excluded from the area measurement.
 
-4. Draw another polygon around the sample, including the strip in its outline.
-   Close it and press :kbd:`Enter` to include the remaining pixels. The earlier
-   exclusion stays purple and the included pixels turn teal. Read the included
-   pixel count and the calibrated area in **Accepted area**.
+4. Choose **Rectangle ROI** and drag over a representative patch of the film.
+   Use the histogram bands to refine the connected colour match if needed.
+   Press :kbd:`F` to fill enclosed holes in the trial. Use :kbd:`+` to dilate
+   the trial over small gaps, then :kbd:`-` to bring the outer edge back in and
+   smooth the boundary. Press :kbd:`Enter` to commit the trial.
+5. Tidy the right edge with **Point** for remaining colour-matched patches and
+   **Polygon** for areas that need a hand-drawn outline. Close each polygon
+   with :kbd:`C` and press :kbd:`Enter` to add each trial. Read the included
+   pixel count and calibrated area in **Accepted area**.
 
    .. figure:: _examples/fully_selected.png
       :alt: Teal overlay on the included film and purple overlay on the excluded strip.

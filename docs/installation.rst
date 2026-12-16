@@ -5,32 +5,32 @@ Install on Windows
 ------------------
 
 Install `Miniforge <https://github.com/conda-forge/miniforge#miniforge>`_ and
-open a Miniforge Prompt. For a published release, install the wheel in your
-activated environment with ``python -m pip install stoner-image``, or install
-the Conda package with
-``conda install -n stoner_image -c phygbu -c conda-forge stoner_image``.
-
-To install from a CI build, open a successful build in
-the `Packages workflow`_, download and extract the **python-packages**
-artifact, then switch to the directory containing the wheel. Replace the
-filename in the example if your download has a different version.
+open a Miniforge Prompt. Create an environment with the `Stoner Image Conda
+package`_ from ``phygbu``. Conda obtains its dependencies from ``conda-forge``.
 
 .. code-block:: powershell
 
-   conda create -n stoner_image python=3.13
+   conda create -n stoner_image -c phygbu -c conda-forge python=3.13 stoner_image
    conda activate stoner_image
-   python -m pip install .\stoner_image-0.1.0-py3-none-any.whl
-   python -m stoner_image
+   stoner-image
 
-If you already have a ``stoner_image`` environment, use it for the install and
-launch commands. The Packages workflow also provides a **conda-package**
-artifact for installations managed by Conda. Prepare the environment from the
-repository's ``environment.yml`` first. Then extract the ``.conda`` file and
-run ``conda install -n stoner_image`` followed by its local path. The
-dependencies must already be present when installing a local Conda file.
+If the environment already exists, install the package into it with
+``conda install -n stoner_image -c phygbu -c conda-forge stoner_image``.
+To upgrade an installed copy later, use the same command with ``conda update``.
 
-If you have downloaded or cloned the repository, you can install from that
-directory instead. This uses the Conda environment supplied with the project.
+Install from a CI build
+-----------------------
+
+To try an unreleased build, download the **conda-package** artifact from a
+successful run of the `Packages workflow`_. Prepare the environment using the
+repository's ``environment.yml`` first. Extract the ``.conda`` file and run
+``conda install -n stoner_image`` followed by the local path to that file.
+The dependencies must already be present when installing a local Conda file.
+
+Develop from a source checkout
+------------------------------
+
+For an editable development install, run these commands in the checkout.
 
 .. code-block:: powershell
 
@@ -84,3 +84,4 @@ Otherwise, it opens the online guide in your browser. Choose
 :menuselection:`Help --> About Stoner Image` to see the installed version.
 
 .. _Packages workflow: https://github.com/gb119/stoner_image/actions/workflows/packages.yml
+.. _Stoner Image Conda package: https://anaconda.org/phygbu/stoner_image

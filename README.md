@@ -3,6 +3,8 @@
 [![Tests](https://github.com/gb119/stoner_image/actions/workflows/tests.yml/badge.svg)](https://github.com/gb119/stoner_image/actions/workflows/tests.yml)
 [![Codacy Badge](https://app.codacy.com/project/badge/Grade/df9cf65817b84bcdbbeeff26d33ec4e4)](https://app.codacy.com/gh/gb119/stoner_image/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade)
 [![Docs][docs-badge]][published-docs]
+[![PyPI version][pypi-version-badge]][pypi-package]
+[![Conda version][conda-version-badge]][conda-package]
 
 Stoner Image measures the projected area of objects in digital microscope images.
 It can open saved images or capture a frame from a camera available to Windows.
@@ -20,13 +22,12 @@ image with a known area, and dark-mode screenshots of the measurement workflow.
 
 ## Install with Miniforge
 
-In a Miniforge Prompt from the project directory, run:
+In a Miniforge Prompt, install the released package from the `phygbu` channel.
 
 ```powershell
-conda env create -f environment.yml
-conda run -n stoner_image python -m pip install -e . `
-  --no-deps --no-build-isolation
-conda run -n stoner_image python -m stoner_image
+conda create -n stoner_image -c phygbu -c conda-forge python=3.13 stoner_image
+conda activate stoner_image
+stoner-image
 ```
 
 To open an image directly, append its path to the launch command. On Windows, the
@@ -134,6 +135,14 @@ and calibration are stored for the current session.
 
 ## Develop and package
 
+For an editable development install, run these commands in a source checkout.
+
+```powershell
+conda env create -f environment.yml
+conda run -n stoner_image python -m pip install -e . `
+  --no-deps --no-build-isolation
+```
+
 Build the Sphinx user guide locally with the documentation dependencies.
 
 ```powershell
@@ -167,7 +176,7 @@ conda run -n stoner_image conda-build conda-recipe `
 The Conda recipe builds from the current checkout. GitHub Actions tests the
 application on Windows and uploads the wheel, source distribution, and Conda
 package as workflow artifacts. The [installation guide](docs/installation.rst)
-covers both the wheel and the Conda package.
+covers the published Conda package and installation from a CI build.
 
 To enable [Codacy coverage reporting][codacy], add the GitHub repository to Codacy
 and store its project token as the GitHub Actions secret `CODACY_PROJECT_TOKEN`.
@@ -177,4 +186,8 @@ The test workflow uploads coverage for pushes to `main` when the secret is set.
 [codacy]: https://docs.codacy.com/coverage-reporter/
 [docs-badge]: https://github.com/gb119/stoner_image/actions/workflows/docs.yml/badge.svg?branch=main
 [published-docs]: https://gb119.github.io/stoner_image/index.html
+[pypi-version-badge]: https://img.shields.io/pypi/v/stoner-image
+[pypi-package]: https://pypi.org/project/stoner-image/
+[conda-version-badge]: https://img.shields.io/conda/v/phygbu/stoner_image?label=conda
+[conda-package]: https://anaconda.org/phygbu/stoner_image
 [html-help-workshop]: https://community.chocolatey.org/packages/html-help-workshop/1.32.1
