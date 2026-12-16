@@ -1,7 +1,7 @@
-"""Configure appearance preferences for Stoner Image.
+"""Configure application preferences for Stoner Image.
 
-The module defines the preferences dialog, saved font sizes and the palettes
-used by the explicit light and dark themes.
+The module defines the preferences dialog, saved settings and the palettes used
+by the explicit light and dark themes.
 """
 
 from PyQt6.QtCore import QSettings, Qt
@@ -15,6 +15,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from .units import DEFAULT_LENGTH_UNIT, LENGTH_UNITS, LengthUnit
 
 THEME_MODES = {
     "system": Qt.ColorScheme.Unknown,
@@ -42,8 +44,23 @@ def font_size_preference(settings: QSettings) -> int:
     return size if size in FONT_SIZES else 0
 
 
+def length_unit_preference(settings: QSettings) -> LengthUnit:
+    """Read the saved measurement unit, falling back to centimetres.
+
+    Args:
+        settings (QSettings):
+            Store from which to read the length unit preference.
+
+    Returns:
+        (LengthUnit):
+            Unit for lengths, scale and derived areas.
+    """
+    symbol = settings.value("length_unit", DEFAULT_LENGTH_UNIT.symbol, type=str)
+    return LENGTH_UNITS.get(symbol, DEFAULT_LENGTH_UNIT)
+
+
 class PreferencesDialog(QDialog):
-    """Edit the application's theme and font size preferences.
+    """Edit the application's appearance and measurement preferences.
 
     Args:
         theme (str):
@@ -54,15 +71,21 @@ class PreferencesDialog(QDialog):
     Keyword Parameters:
         font_size (int):
             Initial size in points, or zero to follow the system font size.
+        length_unit (LengthUnit):
+            Initial unit of length for calibration and area measurements.
 
     Attributes:
         theme (QComboBox):
             Theme selector with the theme identifier stored as item data.
         font_size (QComboBox):
             Font size selector with the point size stored as item data.
+        length_unit (QComboBox):
+            Length unit selector with the unit symbol stored as item data.
     """
 
-    def __init__(self, theme: str, parent: QWidget, *, font_size: int = 0) -> None:
+    def __init__(
+        self, theme: str, parent: QWidget, *, font_size: int = 0, length_unit: LengthUnit = DEFAULT_LENGTH_UNIT
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Preferences")
         self.setMinimumWidth(360)
@@ -75,12 +98,17 @@ class PreferencesDialog(QDialog):
         for size in FONT_SIZES:
             self.font_size.addItem(f"{size} pt", size)
         self.font_size.setCurrentIndex(self.font_size.findData(font_size))
+        self.length_unit = QComboBox()
+        for unit in LENGTH_UNITS.values():
+            self.length_unit.addItem(f"{unit.name.capitalize()}s ({unit.symbol})", unit.symbol)
+        self.length_unit.setCurrentIndex(self.length_unit.findData(length_unit.symbol))
         restart_notice = QLabel("Restart Stoner Image to apply font size changes.")
         restart_notice.setWordWrap(True)
         form = QFormLayout()
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.ExpandingFieldsGrow)
         form.addRow("&Theme", self.theme)
         form.addRow("&Font size", self.font_size)
+        form.addRow("&Length unit", self.length_unit)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)

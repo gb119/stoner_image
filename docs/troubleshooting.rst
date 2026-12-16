@@ -14,8 +14,9 @@ Scale or area is missing
 ------------------------
 
 Capture a still frame first if you are viewing the live feed. Set **Scale** in
-px/cm or use :doc:`calibration` with a visible feature of known length. Commit
-the region with :kbd:`Enter` to include it in the displayed area.
+pixels per selected length unit or use :doc:`calibration` with a visible feature
+of known length. Commit the region with :kbd:`Enter` to include it in the
+displayed area.
 
 The trial selection is empty or spills onto the substrate
 ---------------------------------------------------------

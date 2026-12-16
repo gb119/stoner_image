@@ -724,11 +724,11 @@ class Measurement:
         self.draft = None
 
     def area(self, pixels_per_micron: float) -> float | None:
-        """Calculate the accepted area in square micrometres.
+        """Calculate the accepted area in the square of the supplied length unit.
 
         Args:
             pixels_per_micron (float):
-                Linear calibration in pixels per micrometre.
+                Linear calibration in pixels per chosen length unit.
 
         Returns:
             (float | None):

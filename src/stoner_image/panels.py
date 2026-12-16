@@ -30,6 +30,7 @@ from PyQt6.QtWidgets import (
 )
 
 from .curves import CurvePlot
+from .units import DEFAULT_LENGTH_UNIT, LengthUnit
 from .viewer import SelectionTool
 
 SELECTION_TOOLS = (
@@ -184,6 +185,58 @@ class SourcePanel(QWidget):
             self.image_chosen.emit(self.file_model.filePath(index))
 
 
+class _CalibrationSpinBox(QDoubleSpinBox):
+    """Show fractional calibration values without trailing zeroes."""
+
+    def textFromValue(self, value: float) -> str:
+        """Format the value with the spin box's locale and precision."""
+        text = super().textFromValue(value)
+        locale = self.locale()
+        decimal = locale.decimalPoint()
+        if decimal in text:
+            return text.rstrip(locale.zeroDigit()).removesuffix(decimal)
+        return text
+
+
+class ScaleSpinBox(_CalibrationSpinBox):
+    """Edit the calibrated scale in pixels per selected length unit.
+
+    Args:
+        unit (LengthUnit):
+            Initial unit used for the denominator of the scale.
+
+    Attributes:
+        unit (LengthUnit):
+            Current unit used for the denominator of the scale.
+    """
+
+    def __init__(self, unit: LengthUnit) -> None:
+        super().__init__()
+        self.unit = unit
+        self.setSpecialValueText("Uncalibrated")
+        self.setKeyboardTracking(False)
+        self.set_unit(unit)
+
+    def set_unit(self, unit: LengthUnit) -> None:
+        """Convert the scale and its limits to a different length unit.
+
+        Args:
+            unit (LengthUnit):
+                Unit to apply while preserving the physical calibration.
+        """
+        factor = unit.centimetres / self.unit.centimetres
+        value = self.value() * factor
+        self.unit = unit
+        with QSignalBlocker(self):
+            # Use the same physical precision in every unit, including 0.01 px/km.
+            self.setDecimals(7 - unit.centimetre_exponent)
+            self.setRange(0, 10_000_000_000 * unit.centimetres)
+            self.setSingleStep(unit.centimetres)
+            self.setSuffix(f" px/{unit.symbol}")
+            self.setAccessibleName(f"Scale in pixels per {unit.name}")
+            self.setValue(value)
+
+
 class LinearCalibrationDialog(QDialog):
     """Convert a measured image length to a scale using a known length.
 
@@ -191,29 +244,41 @@ class LinearCalibrationDialog(QDialog):
         pixel_length (float):
             Distance between the marked endpoints in image pixels.
         scale_range (tuple[float, float]):
-            Minimum and maximum permitted scale in pixels per centimetre.
+            Minimum and maximum permitted scale in pixels per selected unit.
         parent (QWidget):
             Widget that owns the dialog.
 
+    Keyword Parameters:
+        unit (LengthUnit):
+            Unit in which to enter the known length.
+
     Attributes:
         length (QDoubleSpinBox):
-            Physical feature length in centimetres.
+            Physical feature length in the selected unit.
         buttons (QDialogButtonBox):
             Accept and cancel controls. Acceptance requires a valid scale.
-        pixels_per_centimetre (float):
+        pixels_per_unit (float):
             Scale calculated from the marked endpoints and entered length.
     """
 
-    def __init__(self, pixel_length: float, scale_range: tuple[float, float], parent: QWidget) -> None:
+    def __init__(
+        self,
+        pixel_length: float,
+        scale_range: tuple[float, float],
+        parent: QWidget,
+        *,
+        unit: LengthUnit = DEFAULT_LENGTH_UNIT,
+    ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Calibrate from Linear Feature")
         self._pixel_length = pixel_length
         self._scale_range = scale_range
-        self.length = QDoubleSpinBox()
-        self.length.setDecimals(10)
+        self._unit = unit
+        self.length = _CalibrationSpinBox()
+        self.length.setDecimals(10 + unit.centimetre_exponent)
         self.length.setRange(0, pixel_length / scale_range[0])
-        self.length.setSingleStep(0.1)
-        self.length.setSuffix(" cm")
+        self.length.setSingleStep(0.1 / unit.centimetres)
+        self.length.setSuffix(f" {unit.symbol}")
         self.length.setSpecialValueText("Enter length")
         self._scale_label = QLabel()
         self._scale_label.setWordWrap(True)
@@ -232,24 +297,24 @@ class LinearCalibrationDialog(QDialog):
         self._update_scale()
 
     @property
-    def pixels_per_centimetre(self) -> float:
+    def pixels_per_unit(self) -> float:
         """Calculate the image scale from the entered length.
 
         Returns:
             (float):
-                Pixels per centimetre, or zero until a length is given.
+                Pixels per selected length unit, or zero until a length is given.
         """
         length = self.length.value()
         return self._pixel_length / length if length else 0
 
     def _update_scale(self) -> None:
         """Preview the scale and enable acceptance when it is valid."""
-        scale = self.pixels_per_centimetre
+        scale = self.pixels_per_unit
         low, high = self._scale_range
         valid = low <= scale <= high
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(valid)
         if valid:
-            self._scale_label.setText(f"{scale:,.6g} px/cm")
+            self._scale_label.setText(f"{scale:,.6g} px/{self._unit.symbol}")
         elif scale:
             self._scale_label.setText("Use a length within the scale widget’s range.")
         else:
@@ -409,6 +474,10 @@ class BrushSizePicker(QComboBox):
 class ControlsPanel(QWidget):
     """Present display adjustments, selection controls and measured totals.
 
+    Keyword Parameters:
+        length_unit (LengthUnit):
+            Initial length unit for calibration and area reporting.
+
     Attributes:
         display_changed (pyqtSignal):
             Emitted when an individual adjustment slider changes.
@@ -426,8 +495,8 @@ class ControlsPanel(QWidget):
             Green channel gain control.
         yellow_blue (QSlider):
             Blue channel gain control.
-        scale (QDoubleSpinBox):
-            Image calibration in pixels per centimetre.
+        scale (ScaleSpinBox):
+            Image calibration in pixels per selected length unit.
         pixels (QLabel):
             Number of included pixels.
         area (QLabel):
@@ -464,16 +533,9 @@ class ControlsPanel(QWidget):
 
     display_changed = pyqtSignal()
 
-    def __init__(self) -> None:
+    def __init__(self, *, length_unit: LengthUnit = DEFAULT_LENGTH_UNIT) -> None:
         super().__init__()
-        self.scale = QDoubleSpinBox()
-        self.scale.setAccessibleName("Scale in pixels per centimetre")
-        self.scale.setDecimals(2)
-        self.scale.setRange(0, 10_000_000_000)
-        self.scale.setSingleStep(1)
-        self.scale.setSpecialValueText("Uncalibrated")
-        self.scale.setKeyboardTracking(False)
-        self.scale.setSuffix(" px/cm")
+        self.scale = ScaleSpinBox(length_unit)
         self.pixels = QLabel("0 px")
         self.area = QLabel("Set a scale to calculate area")
         self.area.setWordWrap(True)

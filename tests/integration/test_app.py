@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import QApplication, QComboBox, QDialogButtonBox, QSplitter
 from stoner_image import app
 from stoner_image.imaging import image_to_rgb, rgb_to_image
 from stoner_image.panels import LinearCalibrationDialog
+from stoner_image.units import LENGTH_UNITS
 
 
 def pixel_position(window, x, y):
@@ -695,11 +696,13 @@ def test_curves_plot_grows_with_the_display_pane(qtbot, window):
     assert view.height() == pytest.approx(view.width(), rel=0.1)
 
 
-def test_png_exports_committed_opacity_and_calibration(qtbot, tmp_path, window, monkeypatch):
+@pytest.mark.parametrize(("unit", "scale", "area"), [("cm", 2, 0.25), ("µm", 0.0002, 25_000_000)])
+def test_png_exports_committed_opacity_and_calibration(qtbot, tmp_path, window, monkeypatch, unit, scale, area):
     """Preserve adjusted RGB, all three alpha classes and the calibrated totals."""
     rgb = np.array([[[40, 40, 40], [90, 90, 90], [150, 150, 150]]], dtype=np.uint8)
     window._set_still(rgb, "Film")
     window.controls.scale.setValue(2)
+    window.controls.scale.set_unit(LENGTH_UNITS[unit])
     click_pixel(qtbot, window, 0, 0)
     window.accept_action.trigger()
     click_pixel(qtbot, window, 1, 0)
@@ -716,8 +719,11 @@ def test_png_exports_committed_opacity_and_calibration(qtbot, tmp_path, window, 
     assert [saved.pixelColor(x, 0).alpha() for x in range(3)] == [255, 26, 64]
     np.testing.assert_array_equal(image_to_rgb(saved), rgb)
     assert saved.text("SelectedPixels") == "1"
-    assert float(saved.text("ScalePxPerCm")) == 2
-    assert float(saved.text("SelectedAreaCm2")) == 0.25
+    assert saved.text("LengthUnit") == unit
+    assert float(saved.text("ScalePxPerUnit")) == pytest.approx(scale)
+    assert float(saved.text("SelectedArea")) == pytest.approx(area)
+    assert float(saved.text("ScalePxPerCm")) == pytest.approx(2)
+    assert float(saved.text("SelectedAreaCm2")) == pytest.approx(0.25)
 
 
 def test_auto_colour_uses_only_the_trial_pixels_and_corrects_the_whole_image(qtbot, window):

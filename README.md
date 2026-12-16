@@ -8,8 +8,8 @@
 
 Stoner Image measures the projected area of objects in digital microscope images.
 It can open saved images or capture a frame from a camera available to Windows.
-Set the image scale by entering a value in pixels per centimetre or by marking
-the endpoints of a feature of known length.
+Set the image scale by entering a value in pixels per length unit or by marking
+the endpoints of a feature of known length. The default unit is centimetres.
 
 The application was developed to measure thin films grown on substrates. Its
 selection tools help identify irregularly shaped films whose shade differs only
@@ -44,6 +44,8 @@ desktop apps if access is disabled.
 Use **Edit → Preferences** to follow the system theme or choose Light or Dark.
 Choose a **Font size** in points or select **System default**. Restart Stoner
 Image to apply font size changes.
+Choose **Length unit** to use microns (µm), mm, cm, m or km for calibration and
+area measurements. Changing the unit converts the current calibration immediately.
 
 **Edit → Copy Image** (Ctrl+C) copies the displayed pixels at full image
 resolution, including display adjustments. **Copy Image with Selection**
@@ -76,9 +78,9 @@ that belong to the substrate.
    saves the frozen image for later use. The Windows file dialogs can browse
    network drives available to your Windows session.
 2. Choose **Calibrate → From Linear Feature**, click both ends of a feature of
-   known length, and enter that length in centimetres. The result fills **Scale**
-   and updates the accepted area. You can also enter **Scale** directly in
-   pixels per centimetre. A 0.5 cm feature spanning 250 image pixels gives
+   known length, and enter that length in the selected unit. The result fills
+   **Scale** and updates the accepted area. You can also enter **Scale** directly
+   in pixels per selected unit. A 0.5 cm feature spanning 250 image pixels gives
    500 px/cm. Use a feature measured at the current magnification and image size.
 3. In the **Selection** icon row, choose **Point** and click a representative film
    pixel, or choose **Rectangle ROI** or **Ellipse ROI** and drag over a patch of
@@ -134,7 +136,7 @@ the new settings.
 ### Read the measured area
 
 **Accepted area** divides the included pixel count by the square of the scale
-in pixels per centimetre to report the projected film area in cm².
+to report the projected film area in the square of the selected length unit.
 
 The preview, selection, histograms, and saved PNGs use the same adjusted pixels.
 When regions are committed, PNG alpha records inclusion and exclusion. PNG

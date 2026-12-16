@@ -11,10 +11,11 @@ Included pixels are fully opaque, excluded pixels are 90% transparent, and
 unselected pixels are 75% transparent. PNG stores the closest 8-bit alpha
 values of 255, 26 and 64 respectively.
 
-PNG text metadata records the included pixel count under
-``SelectedPixels``. If the image is calibrated, it also records the scale in
-px/cm under ``ScalePxPerCm`` and the included area in cm² under
-``SelectedAreaCm2``.
+PNG text metadata records the included pixel count under ``SelectedPixels``.
+For a calibrated image, ``LengthUnit`` gives the selected unit symbol,
+``ScalePxPerUnit`` gives the scale in pixels per unit, and ``SelectedArea``
+gives the included area in that unit squared. The centimetre equivalents are
+also stored under ``ScalePxPerCm`` and ``SelectedAreaCm2``.
 
 * :menuselection:`Edit --> Copy Image` copies the adjusted pixels at the source
   resolution. You can also copy a frame while the live preview is running.

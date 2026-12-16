@@ -8,16 +8,22 @@ Open a saved image or capture a frame. Calibrate at the same magnification and
 image size as the image you want to measure. If you resample an image or change
 the magnification, use a scale that matches the resulting image.
 
+Choose **Length unit** in :menuselection:`Edit --> Preferences` to use microns
+(µm), millimetres (mm), centimetres (cm), metres (m) or kilometres (km).
+Centimetres are the default. Changing the unit converts the current scale and
+area immediately.
+
 If you know the scale, enter it in **Calibration → Scale** in pixels per
-centimetre (px/cm). For example, 250 pixels spanning 0.50 cm give 500 px/cm.
+selected unit. For example, 250 pixels spanning 0.50 cm give 500 px/cm, or
+50 px/mm when millimetres are selected.
 
 To use a known length visible in the image:
 
 1. Choose :menuselection:`Calibrate --> From Linear Feature`.
 2. Click the two ends of the feature, such as a scale bar or a marked division
    on a calibration target.
-3. Enter the physical length in **centimetres** and check the calculated
-   scale. For a 1 mm feature, enter 0.10 cm.
+3. Enter the physical length in the selected unit and check the calculated
+   scale. With the default centimetres, enter 0.10 cm for a 1 mm feature.
 4. Click **OK** to apply the scale, or cancel to retain the previous value.
 
 .. figure:: _examples/calibrating.png
@@ -33,7 +39,8 @@ Read the result
 ---------------
 
 **Accepted area** shows the included pixel count and, once calibrated, the
-projected area in cm². The area is the included pixel count divided by the
-square of the scale in px/cm. If 10,000 pixels are included at 500 px/cm, the
-area is 0.04 cm². A trial shown in amber contributes to the total when you
-accept it. Regions committed as exclusions do not contribute.
+projected area in the square of the selected length unit. The area is the
+included pixel count divided by the square of the scale. If 10,000 pixels are
+included at 500 px/cm, the area is 0.04 cm², equivalent to 4 mm². A trial shown
+in amber contributes to the total when you accept it. Regions committed as
+exclusions do not contribute.

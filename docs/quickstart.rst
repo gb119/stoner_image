@@ -2,8 +2,9 @@ Measure a film from an image
 ============================
 
 Work through the real microscope example, or use the synthetic practice
-image below to check an exact pixel count. The application screenshots use
-the **Dark** theme from :menuselection:`Edit --> Preferences`.
+image below to check an exact pixel count. The examples use the default length
+unit, centimetres, and the screenshots use the **Dark** theme. Both settings
+are available in :menuselection:`Edit --> Preferences`.
 
 Measure a real film
 -------------------

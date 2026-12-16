@@ -36,10 +36,12 @@ from .appearance import (
     PreferencesDialog,
     application_palette,
     font_size_preference,
+    length_unit_preference,
 )
 from .imaging import CameraFeed, image_to_rgb, rgb_to_image
 from .measurement import ROI, Draft, Measurement, Pixel, Polygon, channel_histograms, greyscale
 from .panels import ControlsPanel, LinearCalibrationDialog, SourcePanel
+from .units import LENGTH_UNITS
 from .viewer import ChannelHistograms, ImageView
 
 SETTINGS_ID = ("gb119", "Stoner Image")
@@ -120,7 +122,7 @@ class MainWindow(QMainWindow):
         self.sources = SourcePanel()
         self.image = ImageView()
         self.histograms = ChannelHistograms()
-        self.controls = ControlsPanel()
+        self.controls = ControlsPanel(length_unit=length_unit_preference(self._settings))
         self.source_caption = QLabel("Open an image or start the live feed")
         self.source_caption.setTextFormat(Qt.TextFormat.PlainText)
         self.source_caption.setWordWrap(True)
@@ -290,20 +292,30 @@ class MainWindow(QMainWindow):
         dialog.open()
 
     def _open_preferences(self) -> None:
-        """Open the appearance dialog with the current preferences."""
-        dialog = PreferencesDialog(self._appearance, self, font_size=font_size_preference(self._settings))
+        """Open the preferences dialog with the current settings."""
+        dialog = PreferencesDialog(
+            self._appearance,
+            self,
+            font_size=font_size_preference(self._settings),
+            length_unit=self.controls.scale.unit,
+        )
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.accepted.connect(
-            lambda: self._save_preferences(dialog.theme.currentData(), dialog.font_size.currentData())
+            lambda: self._save_preferences(
+                dialog.theme.currentData(), dialog.font_size.currentData(), dialog.length_unit.currentData()
+            )
         )
         dialog.open()
 
-    def _save_preferences(self, mode: str, font_size: int) -> None:
-        """Persist the selected appearance and apply the theme immediately."""
+    def _save_preferences(self, mode: str, font_size: int, length_unit: str) -> None:
+        """Save preferences and apply the theme and length unit immediately."""
         self._settings.setValue("appearance", mode)
         self._settings.setValue("font_size", font_size)
+        self._settings.setValue("length_unit", length_unit)
         self._settings.sync()
         self._apply_appearance(mode)
+        self.controls.scale.set_unit(LENGTH_UNITS[length_unit])
+        self._update_totals()
 
     def _apply_appearance(self, mode: str) -> None:
         """Apply the chosen colour scheme, style and palette."""
@@ -535,10 +547,14 @@ class MainWindow(QMainWindow):
         image = rgb_to_image(model.rgb, alpha=model.selection_alpha())
         image.setText("SelectedPixels", str(model.pixel_count))
         scale = self.controls.scale.value()
-        area = self._area_cm2()
+        area = model.area(scale)
         if area is not None:
-            image.setText("ScalePxPerCm", str(scale))
-            image.setText("SelectedAreaCm2", str(area))
+            unit = self.controls.scale.unit
+            image.setText("LengthUnit", unit.symbol)
+            image.setText("ScalePxPerUnit", str(scale))
+            image.setText("SelectedArea", str(area))
+            image.setText("ScalePxPerCm", str(scale / unit.centimetres))
+            image.setText("SelectedAreaCm2", str(area * unit.centimetres**2))
         if image.save(path, "PNG"):
             self.statusBar().showMessage(f"Saved {path}", 5000)
         else:
@@ -636,7 +652,7 @@ class MainWindow(QMainWindow):
         model = self.measurement
         scale = self.controls.scale
         limits = (10 ** -scale.decimals(), scale.maximum())
-        dialog = LinearCalibrationDialog(pixel_length, limits, self)
+        dialog = LinearCalibrationDialog(pixel_length, limits, self, unit=scale.unit)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
         def finish(result: int) -> None:
@@ -645,8 +661,8 @@ class MainWindow(QMainWindow):
                 return
             self._end_calibration()
             if result == QDialog.DialogCode.Accepted:
-                scale.setValue(dialog.pixels_per_centimetre)
-                self.statusBar().showMessage(f"Scale set to {scale.value():,.6g} px/cm.", 5000)
+                scale.setValue(dialog.pixels_per_unit)
+                self.statusBar().showMessage(f"Scale set to {scale.value():,.6g} px/{scale.unit.symbol}.", 5000)
 
         dialog.finished.connect(finish)
         dialog.open()
@@ -840,20 +856,14 @@ class MainWindow(QMainWindow):
         """Show the included pixel count and calibrated area."""
         model = self.measurement
         pixels = model.pixel_count if model is not None else 0
-        area = self._area_cm2()
+        scale = self.controls.scale
+        value = scale.value()
+        area = model.area(value) if model is not None else (0.0 if value else None)
         self.controls.pixels.setText(f"{pixels:,} px")
         if area is not None:
-            self.controls.area.setText(f"{area:,.6g} cm²")
+            self.controls.area.setText(f"{area:,.6g} {scale.unit.symbol}²")
         else:
             self.controls.area.setText("Set a scale to calculate area")
-
-    def _area_cm2(self) -> float | None:
-        """Calculate the displayed and exported area from the current scale."""
-        scale = self.controls.scale.value()
-        if scale <= 0:
-            return None
-        pixels = self.measurement.pixel_count if self.measurement is not None else 0
-        return pixels / scale**2
 
     def closeEvent(self, event) -> None:
         """Stop capture and preview updates before closing the window.

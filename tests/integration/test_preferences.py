@@ -1,6 +1,8 @@
-"""Test theme changes and font preferences through the application window."""
+"""Test appearance and measurement preferences through the application window."""
 
 from unittest.mock import Mock
+
+import numpy as np
 
 import pytest
 from PyQt6.QtCore import QSettings, Qt
@@ -10,6 +12,7 @@ from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QMenu
 from stoner_image import app
 from stoner_image.app import MainWindow
 from stoner_image.appearance import PreferencesDialog
+from stoner_image.panels import LinearCalibrationDialog
 
 
 def test_appearance_updates_widgets_and_histograms_and_persists(
@@ -97,6 +100,57 @@ def test_font_size_is_saved_and_applied_at_startup(
         for name, font in original_menu_fonts.items():
             qapp.setFont(font, name)
         qapp.setWindowIcon(original_icon)
+
+
+def test_length_unit_converts_calibration_and_persists(qtbot, tmp_path, window, managed_qt_widget, camera_factory):
+    """Apply each unit without changing the physical scale or included pixels."""
+    window._set_still(np.full((2, 2, 3), 90, dtype=np.uint8), "Film")
+    window._select_pixel(0, 0)
+    window.accept_action.trigger()
+    scale = window.controls.scale
+    scale.setValue(2)
+    assert window.controls.area.text() == "1 cm²"
+
+    for symbol, expected_scale, expected_area in (
+        ("µm", 0.0002, "1e+08 µm²"),
+        ("mm", 0.2, "100 mm²"),
+        ("m", 200, "0.0001 m²"),
+        ("cm", 2, "1 cm²"),
+        ("km", 200_000, "1e-10 km²"),
+    ):
+        dialog = open_preferences(qtbot, window)
+        dialog.length_unit.setCurrentIndex(dialog.length_unit.findData(symbol))
+        dialog.accept()
+        assert scale.suffix() == f" px/{symbol}"
+        assert scale.value() == pytest.approx(expected_scale)
+        assert window.controls.area.text() == expected_area
+        assert window.controls.pixels.text() == "4 px"
+
+    dialog = open_preferences(qtbot, window)
+    dialog.length_unit.setCurrentIndex(dialog.length_unit.findData("mm"))
+    dialog.reject()
+    window.close()
+
+    settings = QSettings(str(tmp_path / "appearance.ini"), QSettings.Format.IniFormat)
+    reopened = managed_qt_widget(MainWindow(camera_factory(), settings))
+    reopened.show()
+    reopened._set_still(np.full((2, 2, 3), 90, dtype=np.uint8), "Film")
+    assert reopened.controls.scale.suffix() == " px/km"
+    assert reopened.controls.area.text() == "Set a scale to calculate area"
+
+    reopened.calibrate_action.trigger()
+    reopened.image.calibration_line_measured.emit(10)
+    qtbot.waitUntil(lambda: isinstance(QApplication.activeModalWidget(), LinearCalibrationDialog))
+    dialog = QApplication.activeModalWidget()
+    assert dialog.length.suffix() == " km"
+    entry = dialog.length.lineEdit()
+    qtbot.keyClick(entry, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    qtbot.keyClicks(entry, "0.000005".replace(".", dialog.length.locale().decimalPoint()))
+    ok = dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
+    assert ok.isEnabled()
+    qtbot.mouseClick(ok, Qt.MouseButton.LeftButton)
+    assert reopened.controls.scale.value() == pytest.approx(2_000_000)
+    assert reopened.statusBar().currentMessage() == "Scale set to 2e+06 px/km."
 
 
 def open_preferences(qtbot, window):
