@@ -570,6 +570,27 @@ class Measurement:
             result = ndimage.binary_erosion(draft.mask | ~available, border_value=1)
         draft.mask = result & available
 
+    def fill_preview(self) -> None:
+        """Fill holes enclosed by the trial while respecting committed regions."""
+        draft = self.draft
+        if draft is not None and draft.mask.any():
+            filled = ndimage.binary_fill_holes(draft.mask)
+            draft.mask = filled & self._available_pixels(draft.region_id)
+
+    def selection_alpha(self) -> NDArray[np.uint8] | None:
+        """Encode the committed regions as PNG opacity.
+
+        Returns:
+            (NDArray[np.uint8] | None):
+                Opacity at each pixel, or ``None`` when no regions are committed.
+        """
+        if not self.regions:
+            return None
+        opacity = np.full(max(self.regions) + 1, 64, dtype=np.uint8)
+        for region_id, region in self.regions.items():
+            opacity[region_id] = 26 if region.excluded else 255
+        return opacity[self.owners]
+
     def _available_pixels(self, region_id: int) -> NDArray[np.bool_]:
         """Find unclaimed pixels and pixels already owned by the edited region."""
         available = self.owners == 0

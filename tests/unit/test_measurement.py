@@ -156,6 +156,28 @@ def test_morphology_preserves_other_regions_and_closes_holes_at_fixed_edges():
     assert model.pixel_count == 24
 
 
+def test_fill_preview_respects_committed_pixels_and_open_gaps():
+    """Fill an enclosed hole around a committed pixel and leave an open notch."""
+    rgb = np.full((8, 8, 3), 10, dtype=np.uint8)
+    rgb[1:7, 1:7] = 90
+    rgb[3:5, 3:5] = 10
+    rgb[3, 3] = 150
+    rgb[1, 4] = 10
+    model = Measurement(rgb)
+    model.select((3, 3))
+    assert model.accept(excluded=True)
+    draft = model.select((1, 1))
+
+    model.fill_preview()
+
+    expected = np.zeros((8, 8), dtype=bool)
+    expected[1:7, 1:7] = True
+    expected[1, 4] = expected[3, 3] = False
+    np.testing.assert_array_equal(draft.mask, expected)
+    assert model.accept()
+    assert model.pixel_count == 34
+
+
 def test_concave_polygon_is_independent_of_colour_and_connectivity():
     """Fill a concave polygon based on geometry alone."""
     rgb = np.full((7, 7, 3), 90, dtype=np.uint8)

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QImage
-from PyQt6.QtWidgets import QApplication, QDialogButtonBox
+from PyQt6.QtWidgets import QApplication, QComboBox, QDialogButtonBox, QToolButton
 
 from stoner_image import app
 from stoner_image.imaging import image_to_rgb, rgb_to_image
@@ -174,7 +174,7 @@ def test_calibrate_from_diagonal_feature_updates_scale_and_accepted_area(qtbot, 
 
     # The line tool takes precedence over ROI mode and works across a zoom.
     tools = window.controls.selection_tool
-    tools.setCurrentIndex(tools.findData("ellipse"))
+    qtbot.mouseClick(tools.findChild(QToolButton, "ellipse"), Qt.MouseButton.LeftButton)
     window.calibrate_action.trigger()
     qtbot.mouseMove(window.image.viewport(), pos=pixel_position(window, 1, 1))
     click_pixel(qtbot, window, 1, 1)
@@ -207,7 +207,7 @@ def test_calibrate_from_diagonal_feature_updates_scale_and_accepted_area(qtbot, 
     assert scale == pytest.approx(13 / known_length, rel=0.004)
     assert window.controls.area.text() == f"{4 / scale**2:,.6g} cm²"
     assert window.measurement.draft is None
-    assert tools.currentData() == "ellipse"
+    assert tools.current_tool == "ellipse"
     assert not line.isVisible()
 
 
@@ -250,7 +250,7 @@ def test_drag_roi_sets_histogram_ranges_and_accepts_connected_film(qtbot, window
     rgb[1:10, 1:10] = (70, 95, 130)
     window._set_still(rgb, "Film")
     tools = window.controls.selection_tool
-    tools.setCurrentIndex(tools.findData(tool))
+    qtbot.mouseClick(tools.findChild(QToolButton, tool), Qt.MouseButton.LeftButton)
     start = pixel_position(window, 7, 7)
     end = pixel_position(window, 3, 3)
     viewport = window.image.viewport()
@@ -286,7 +286,7 @@ def test_closing_polygon_only_previews_pixels_until_accepted(qtbot, window, clos
     rgb[3, 3] = (20, 200, 140)
     window._set_still(rgb, "Film")
     tools = window.controls.selection_tool
-    tools.setCurrentIndex(tools.findData("polygon"))
+    qtbot.mouseClick(tools.findChild(QToolButton, "polygon"), Qt.MouseButton.LeftButton)
     vertices = [(1.5, 1.5), (6.5, 1.5), (6.5, 4.5), (1.5, 4.5)]
     for vertex in vertices:
         click_pixel(qtbot, window, *vertex)
@@ -478,6 +478,102 @@ def test_display_tabs_share_the_adjusted_image_and_reset(qtbot, tmp_path, window
     assert window.histograms._curves[0].yData[[80, 120]].tolist() == [1, 1]
     assert tabs.currentIndex() == 2
     assert not any(slider.value() for slider in controls._display_sliders)
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_home_centres_and_fits_the_frame(qtbot, window, live):
+    """Fit the entire frame after a pan and zoom on either image source."""
+    rgb = np.zeros((48, 64, 3), dtype=np.uint8)
+    if live:
+        window.sources.live.click()
+        window.camera.frame_ready.emit(rgb)
+    else:
+        window._set_still(rgb, "Film")
+    QApplication.processEvents()
+    view = window.image._view
+    view.setRange(xRange=(10, 20), yRange=(10, 20), padding=0)
+    qtbot.keyClick(window.image, Qt.Key.Key_Home)
+    (left, right), (top, bottom) = view.viewRange()
+    assert (left + right) / 2 == pytest.approx(32)
+    assert (top + bottom) / 2 == pytest.approx(24)
+    assert right - left >= 64 - 1e-6
+    assert bottom - top >= 48 - 1e-6
+    assert min((right - left) / 64, (bottom - top) / 48) == pytest.approx(1)
+
+
+def test_fill_key_updates_the_trial_without_growing_the_outline(qtbot, window):
+    """Fill a hole while keeping the outside and the committed total intact."""
+    rgb = np.full((7, 7, 3), 10, dtype=np.uint8)
+    rgb[1:6, 1:6] = 100
+    rgb[2:5, 2:5] = 10
+    window._set_still(rgb, "Film")
+    click_pixel(qtbot, window, 1, 1)
+    qtbot.keyClick(window.image, Qt.Key.Key_F)
+    expected = np.zeros((7, 7), dtype=bool)
+    expected[1:6, 1:6] = True
+    np.testing.assert_array_equal(window.measurement.draft.mask, expected)
+    assert window.measurement.pixel_count == 0
+    qtbot.keyClick(window.image, Qt.Key.Key_Return)
+    assert window.measurement.pixel_count == 25
+
+
+def test_curves_edit_channels_and_reset(qtbot, window):
+    """Edit a channel on the Curves tab and reset it from the Tone tab."""
+    rgb = np.full((8, 8, 3), 128, dtype=np.uint8)
+    window._set_still(rgb, "Film")
+    controls = window.controls
+    curve = controls.curves
+    tabs = controls.display_tabs
+    tab_bar = tabs.tabBar()
+    assert not curve.isVisible()
+    curves_index = next(index for index in range(tabs.count()) if tabs.tabText(index) == "Curves")
+    qtbot.mouseClick(tab_bar, Qt.MouseButton.LeftButton, pos=tab_bar.tabRect(curves_index).center())
+    assert curve.isVisible()
+    channel = tabs.currentWidget().findChild(QComboBox)
+    channel.setCurrentIndex(channel.findText("Red"))
+    QApplication.processEvents()
+    view = curve._view
+    point = curve.mapFromScene(view.mapViewToScene(QPointF(0.5, 0.75)))
+    qtbot.mouseClick(curve.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert int(window.measurement.rgb[0, 0, 0]) == pytest.approx(191, abs=3)
+    assert window.measurement.rgb[0, 0, 1:].tolist() == [128, 128]
+
+    outside = curve.mapFromScene(view.mapViewToScene(QPointF(0.5, 1.3)))
+    qtbot.mousePress(curve.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    qtbot.mouseMove(curve.viewport(), pos=outside)
+    qtbot.mouseRelease(curve.viewport(), Qt.MouseButton.LeftButton, pos=outside)
+    assert window.measurement.rgb[0, 0, 0] >= 253
+    assert np.max(curve._curve.yData) == 1
+    qtbot.mouseClick(tab_bar, Qt.MouseButton.LeftButton, pos=tab_bar.tabRect(0).center())
+    assert controls.brightness.isVisible() and not curve.isVisible()
+    assert window.measurement.rgb[0, 0, 0] >= 253
+    qtbot.mouseClick(controls.reset_display_button, Qt.MouseButton.LeftButton)
+    np.testing.assert_array_equal(window.measurement.rgb, rgb)
+
+
+def test_png_exports_committed_opacity_and_calibration(qtbot, tmp_path, window, monkeypatch):
+    """Preserve adjusted RGB, all three alpha classes and the calibrated totals."""
+    rgb = np.array([[[40, 40, 40], [90, 90, 90], [150, 150, 150]]], dtype=np.uint8)
+    window._set_still(rgb, "Film")
+    window.controls.scale.setValue(2)
+    click_pixel(qtbot, window, 0, 0)
+    window.accept_action.trigger()
+    click_pixel(qtbot, window, 1, 0)
+    window.exclude_action.trigger()
+    click_pixel(qtbot, window, 2, 0)
+
+    path = tmp_path / "measurement.png"
+    dialog = Mock()
+    dialog.exec.return_value = True
+    dialog.selectedFiles.return_value = [str(path)]
+    monkeypatch.setattr(app, "QFileDialog", Mock(return_value=dialog))
+    window.save_action.trigger()
+    saved = QImage(str(path))
+    assert [saved.pixelColor(x, 0).alpha() for x in range(3)] == [255, 26, 64]
+    np.testing.assert_array_equal(image_to_rgb(saved), rgb)
+    assert saved.text("SelectedPixels") == "1"
+    assert float(saved.text("ScalePxPerCm")) == 2
+    assert float(saved.text("SelectedAreaCm2")) == 0.25
 
 
 def test_auto_colour_uses_only_the_trial_pixels_and_corrects_the_whole_image(qtbot, window):

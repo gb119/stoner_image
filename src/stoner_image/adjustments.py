@@ -8,8 +8,32 @@ from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.interpolate import PchipInterpolator
 
 from .measurement import greyscale
+
+
+def curve_values(points: list[tuple[float, float]], levels: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Evaluate a smooth, bounded transfer curve through its control points.
+
+    Args:
+        points (list[tuple[float, float]]):
+            Input and output pairs with strictly increasing inputs from zero to one.
+        levels (NDArray[np.float64]):
+            Normalised input levels at which to evaluate the curve.
+
+    Returns:
+        (NDArray[np.float64]):
+            Output levels clipped to the unit interval.
+
+    Notes:
+        The interpolator joins the points with shape-preserving cubic segments.
+        Each segment is equivalent to a cubic Bézier with tangents derived from
+        the neighbouring points.
+    """
+    x, y = np.asarray(points).T
+    curve = PchipInterpolator(x, y)
+    return np.clip(curve(np.clip(levels, 0, 1)), 0, 1)
 
 
 @dataclass(frozen=True, slots=True, eq=False)

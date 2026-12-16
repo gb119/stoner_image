@@ -39,20 +39,31 @@ def image_to_rgb(image: QImage) -> NDArray[np.uint8]:
     return rows[:, : image.width() * 3].reshape((image.height(), image.width(), 3)).copy()
 
 
-def rgb_to_image(rgb: NDArray[np.uint8]) -> QImage:
+def rgb_to_image(rgb: NDArray[np.uint8], *, alpha: NDArray[np.uint8] | None = None) -> QImage:
     """Copy an RGB array into a standalone Qt image.
 
     Args:
         rgb (NDArray[np.uint8]):
             Source pixels of shape ``(height, width, 3)`` in RGB order.
 
+    Keyword Parameters:
+        alpha (NDArray[np.uint8] | None):
+            Optional opacity plane with the same height and width as the image.
+
     Returns:
         (QImage):
-            A Format_RGB888 image with its own pixel storage.
+            An RGB or straight-alpha RGBA image with its own pixel storage.
     """
-    rgb = np.ascontiguousarray(rgb)
     height, width, _ = rgb.shape
-    return QImage(rgb.data, width, height, rgb.strides[0], QImage.Format.Format_RGB888).copy()
+    if alpha is None:
+        pixels = np.ascontiguousarray(rgb)
+        image_format = QImage.Format.Format_RGB888
+    else:
+        pixels = np.empty((height, width, 4), dtype=np.uint8)
+        pixels[..., :3] = rgb
+        pixels[..., 3] = alpha
+        image_format = QImage.Format.Format_RGBA8888
+    return QImage(pixels.data, width, height, pixels.strides[0], image_format).copy()
 
 
 class CameraFeed(QObject):

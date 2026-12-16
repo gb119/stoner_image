@@ -17,8 +17,10 @@ Keyboard shortcuts
      - Copy the image with the visible selection overlay.
    * - :kbd:`Ctrl+V`
      - Paste an image as a new source.
-   * - :kbd:`F`
+   * - :kbd:`Home`
      - Fit the whole image to the view.
+   * - :kbd:`F`
+     - Fill holes enclosed by the trial selection.
    * - :kbd:`C`
      - Close a polygon outline.
    * - :kbd:`+` / :kbd:`-`

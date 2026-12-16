@@ -6,10 +6,11 @@ the source, calibration, selection tools and display adjustments.
 
 from pathlib import Path
 
-from PyQt6.QtCore import QDir, QSignalBlocker, QStandardPaths, Qt, pyqtSignal
-from PyQt6.QtGui import QFileSystemModel, QImageReader
+from PyQt6.QtCore import QDir, QEvent, QPointF, QRectF, QSignalBlocker, QSize, QStandardPaths, Qt, pyqtSignal
+from PyQt6.QtGui import QFileSystemModel, QIcon, QImageReader, QPainter, QPen, QPixmap, QPolygonF
 from PyQt6.QtMultimedia import QCameraDevice
 from PyQt6.QtWidgets import (
+    QButtonGroup,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -26,6 +27,16 @@ from PyQt6.QtWidgets import (
     QTreeView,
     QVBoxLayout,
     QWidget,
+)
+
+from .curves import CurvePlot
+from .viewer import SelectionTool
+
+SELECTION_TOOLS = (
+    (None, "Point"),
+    ("rectangle", "Rectangle ROI"),
+    ("ellipse", "Ellipse ROI"),
+    ("polygon", "Polygon"),
 )
 
 
@@ -239,6 +250,89 @@ class LinearCalibrationDialog(QDialog):
             self._scale_label.clear()
 
 
+class SelectionToolbar(QWidget):
+    """Present mutually exclusive selection tools as labelled icon buttons.
+
+    Attributes:
+        changed (pyqtSignal):
+            Emitted when a different tool is selected.
+        current_tool (SelectionTool | None):
+            The active outline tool, or ``None`` for the point tool.
+    """
+
+    changed = pyqtSignal()
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setAccessibleName("Selection tools")
+        self._buttons = QButtonGroup(self)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        for index, (tool, name) in enumerate(SELECTION_TOOLS):
+            button = QToolButton()
+            button.setCheckable(True)
+            button.setIconSize(QSize(22, 22))
+            button.setAccessibleName(name)
+            button.setToolTip(name)
+            button.setObjectName(tool or "point")
+            self._buttons.addButton(button, index)
+            layout.addWidget(button)
+        layout.addStretch()
+        self._buttons.button(0).setChecked(True)
+        self._buttons.idToggled.connect(self._tool_toggled)
+        self._update_icons()
+
+    @property
+    def current_tool(self) -> SelectionTool | None:
+        """Identify the tool selected in the toolbar.
+
+        Returns:
+            (SelectionTool | None):
+                The selected outline tool, or ``None`` for the point tool.
+        """
+        return SELECTION_TOOLS[self._buttons.checkedId()][0]
+
+    def _tool_toggled(self, _index: int, checked: bool) -> None:
+        """Emit a change when the next tool becomes checked."""
+        if checked:
+            self.changed.emit()
+
+    def _update_icons(self) -> None:
+        """Draw the tool symbols using the current palette."""
+        for index, (tool, _) in enumerate(SELECTION_TOOLS):
+            pixmap = QPixmap(44, 44)
+            pixmap.setDevicePixelRatio(2)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(QPen(self.palette().buttonText().color(), 1.5))
+            if tool is None:
+                painter.drawEllipse(QRectF(6, 6, 10, 10))
+                painter.drawLine(11, 2, 11, 20)
+                painter.drawLine(2, 11, 20, 11)
+            elif tool == "rectangle":
+                painter.drawRect(QRectF(3, 5, 16, 12))
+            elif tool == "ellipse":
+                painter.drawEllipse(QRectF(3, 5, 16, 12))
+            else:
+                painter.drawPolygon(
+                    QPolygonF([QPointF(3, 7), QPointF(13, 3), QPointF(19, 10), QPointF(16, 18), QPointF(5, 17)])
+                )
+            painter.end()
+            self._buttons.button(index).setIcon(QIcon(pixmap))
+
+    def changeEvent(self, event: QEvent) -> None:
+        """Refresh the tool icons when Qt changes the palette.
+
+        Args:
+            event (QEvent):
+                Widget change event.
+        """
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self._update_icons()
+
+
 class ControlsPanel(QWidget):
     """Present display adjustments, selection controls and measured totals.
 
@@ -265,7 +359,7 @@ class ControlsPanel(QWidget):
             Number of included pixels.
         area (QLabel):
             Calibrated area or guidance to enter a scale.
-        selection_tool (QComboBox):
+        selection_tool (SelectionToolbar):
             Point, rectangle, ellipse or polygon tool selector.
         preview (QLabel):
             Trial pixel count and selection guidance.
@@ -282,7 +376,9 @@ class ControlsPanel(QWidget):
         cancel (QToolButton):
             Cancel the active selection or calibration action.
         display_tabs (QTabWidget):
-            Tone, hue and saturation, and colour balance tabs.
+            Tone, hue and saturation, colour balance and curves tabs.
+        curves (CurvePlot):
+            Transfer-curve editor for the shared value and RGB channels.
         auto_colour_button (QPushButton):
             Fit automatic colour correction to the trial selection.
         reset_display_button (QPushButton):
@@ -311,12 +407,7 @@ class ControlsPanel(QWidget):
         self.pixels = QLabel("0 px")
         self.area = QLabel("Set a scale to calculate area")
         self.area.setWordWrap(True)
-        self.selection_tool = QComboBox()
-        self.selection_tool.setAccessibleName("Selection tool")
-        self.selection_tool.addItem("Point")
-        self.selection_tool.addItem("Rectangle ROI", "rectangle")
-        self.selection_tool.addItem("Ellipse ROI", "ellipse")
-        self.selection_tool.addItem("Polygon", "polygon")
+        self.selection_tool = SelectionToolbar()
         self.preview = QLabel("Select a film pixel to begin.")
         self.preview.setWordWrap(True)
         self.dilate = QToolButton()
@@ -349,6 +440,27 @@ class ControlsPanel(QWidget):
             for slider in sliders:
                 form.addRow(f"&{slider.accessibleName()}", slider)
             self.display_tabs.addTab(page, title)
+
+        curves_page = QWidget()
+        curves_layout = QVBoxLayout(curves_page)
+        self.curves = CurvePlot()
+        self.curves.changed.connect(self.display_changed)
+        channel = QComboBox()
+        channel.setAccessibleName("Curve channel")
+        channel.addItems(("Value", "Red", "Green", "Blue"))
+        channel.currentIndexChanged.connect(self.curves.set_channel)
+        reset_curve = QPushButton("Reset curve")
+        reset_curve.clicked.connect(self.curves.reset_curve)
+        curve_controls = QHBoxLayout()
+        curve_label = QLabel("&Curve")
+        curve_label.setBuddy(channel)
+        curve_controls.addWidget(curve_label)
+        curve_controls.addWidget(channel, stretch=1)
+        curve_controls.addWidget(reset_curve)
+        curves_layout.addLayout(curve_controls)
+        curves_layout.addWidget(self.curves)
+        self.display_tabs.addTab(curves_page, "Curves")
+
         self.auto_colour_button = QPushButton("Auto-colour correct")
         self.auto_colour_button.setToolTip("Use the trial selection to stretch colours across the whole image.")
         self.reset_display_button = QPushButton("Reset display")
@@ -360,9 +472,7 @@ class ControlsPanel(QWidget):
         QFormLayout(calibration).addRow("&Scale", self.scale)
         selection = QGroupBox("Selection")
         selection_layout = QVBoxLayout(selection)
-        tool_layout = QFormLayout()
-        tool_layout.addRow("&Tool", self.selection_tool)
-        selection_layout.addLayout(tool_layout)
+        selection_layout.addWidget(self.selection_tool)
         selection_layout.addWidget(self.preview)
         selection_layout.addLayout(morphology)
         selection_layout.addLayout(buttons)
@@ -386,14 +496,15 @@ class ControlsPanel(QWidget):
         return slider
 
     def reset_display(self) -> bool:
-        """Reset the sliders as a group without emitting a display change.
+        """Reset sliders and curves without emitting a display change.
 
         Returns:
             (bool):
-                Whether at least one slider value changed.
+                Whether at least one adjustment changed.
         """
         changed = any(slider.value() for slider in self._display_sliders)
         with QSignalBlocker(self):
             for slider in self._display_sliders:
                 slider.setValue(0)
-        return changed
+            curves_changed = self.curves.reset_all()
+        return changed or curves_changed

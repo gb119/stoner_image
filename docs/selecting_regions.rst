@@ -4,6 +4,9 @@ Select the film and exclude unwanted regions
 Choose a selection tool
 -----------------------
 
+Use the icon row under **Selection** to choose a tool. Hover over an icon to
+see its name. Press :kbd:`Home` to centre the image and fit it to the viewport.
+
 .. list-table:: Selection tools
    :header-rows: 1
    :widths: 25 75
@@ -33,10 +36,11 @@ Refine a colour match
 * The marker on each histogram shows the seed intensity. Drag an edge of the
   shaded band to change one limit, or drag inside the band to move both.
   The logarithmic count scale helps you spot small peaks.
-* Press :kbd:`+` to grow the trial by one pixel along shared edges, or
-  :kbd:`-` to shrink it. To close small holes, grow the trial as far as needed
-  and then shrink it by the same number of steps. Adjusting a histogram band
-  recalculates the colour match from the seed.
+* Press :kbd:`F` or choose :menuselection:`Selection --> Fill holes` to add
+  unclaimed pixels in holes that the trial completely encloses.
+* Press :kbd:`+` to grow a colour-matched trial by one pixel along shared edges,
+  or :kbd:`-` to shrink it. Adjusting a histogram band recalculates the colour
+  match from the seed.
 * If the film and the substrate have similar colours, see
   :doc:`display_adjustments` for a way to increase contrast before selecting.
 

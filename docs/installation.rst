@@ -5,7 +5,12 @@ Install on Windows
 ------------------
 
 Install `Miniforge <https://github.com/conda-forge/miniforge#miniforge>`_ and
-open a Miniforge Prompt. To use a prebuilt package, open a successful build in
+open a Miniforge Prompt. For a published release, install the wheel in your
+activated environment with ``python -m pip install stoner-image``, or install
+the Conda package with
+``conda install -n stoner_image -c phygbu -c conda-forge stoner_image``.
+
+To install from a CI build, open a successful build in
 the `Packages workflow`_, download and extract the **python-packages**
 artifact, then switch to the directory containing the wheel. Replace the
 filename in the example if your download has a different version.

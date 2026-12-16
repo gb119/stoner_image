@@ -124,7 +124,7 @@ class ImageView(pg.GraphicsLayoutWidget):
     def fit_image(self) -> None:
         """Fit the currently displayed image to the visible view."""
         if self._image.image is not None:
-            self._view.setRange(rect=self._image.boundingRect(), padding=0.025)
+            self._view.setRange(rect=self._image.boundingRect(), padding=0)
 
     def clear_image(self) -> None:
         """Clear the image, overlays and in-progress interaction tools."""

@@ -38,7 +38,6 @@ from .measurement import ROI, Measurement, Polygon, channel_histograms, greyscal
 from .panels import ControlsPanel, LinearCalibrationDialog, SourcePanel
 from .viewer import ChannelHistograms, ImageView
 
-MICROMETRES_PER_CENTIMETRE = 10_000
 SETTINGS_ID = ("gb119", "Stoner Image")
 USER_GUIDE_FILE = Path(__file__).with_name("help") / "stoner_image.chm"
 USER_GUIDE_URL = "https://gb119.github.io/stoner_image/index.html"
@@ -86,6 +85,8 @@ class MainWindow(QMainWindow):
             Grow the current colour-matching preview by one pixel.
         erode_action (QAction):
             Shrink the current colour-matching preview by one pixel.
+        fill_action (QAction):
+            Fill the holes enclosed by the trial selection.
         accept_action (QAction):
             Commit the preview as an included region.
         exclude_action (QAction):
@@ -175,12 +176,13 @@ class MainWindow(QMainWindow):
         )
         self.preferences_action.setMenuRole(QAction.MenuRole.PreferencesRole)
         view = self.menuBar().addMenu("&View")
-        view.addAction("&Fit image", QKeySequence("F"), self.image.fit_image)
+        view.addAction("&Fit image", QKeySequence("Home"), self.image.fit_image)
 
         calibrate = self.menuBar().addMenu("&Calibrate")
         self.calibrate_action = calibrate.addAction("From &Linear Feature…", self._begin_calibration)
         selection = self.menuBar().addMenu("&Selection")
         self.close_polygon_action = selection.addAction("Close &Polygon", QKeySequence("C"), self.image.close_polygon)
+        self.fill_action = selection.addAction("&Fill holes", QKeySequence("F"), self._fill_preview)
         self.dilate_action = selection.addAction(
             "Di&late", QKeySequence("+"), lambda: self._morph_preview(dilate=True)
         )
@@ -274,6 +276,7 @@ class MainWindow(QMainWindow):
         )
         self.image.set_dark_mode(dark)
         self.histograms.set_dark_mode(dark)
+        self.controls.curves.set_dark_mode(dark)
 
     def _connect_controls(self) -> None:
         """Connect source, selection, display and calibration signals."""
@@ -291,7 +294,7 @@ class MainWindow(QMainWindow):
         self.image.polygon_drawing_changed.connect(self._sync_preview)
         self.image.calibration_anchor_set.connect(self._prompt_calibration_endpoint)
         self.image.calibration_line_measured.connect(self._enter_calibration_length)
-        self.controls.selection_tool.currentIndexChanged.connect(self._update_selection_tool)
+        self.controls.selection_tool.changed.connect(self._update_selection_tool)
         self.controls.display_changed.connect(self._render_image)
         self.controls.auto_colour_button.clicked.connect(self._auto_correct_colour)
         self.controls.reset_display_button.clicked.connect(self._reset_display)
@@ -447,7 +450,8 @@ class MainWindow(QMainWindow):
 
     def _save_image(self) -> None:
         """Save the adjusted image pixels to a PNG chosen by the user."""
-        if self.measurement is None:
+        model = self.measurement
+        if model is None:
             return
         dialog = QFileDialog(self, "Save image", str(self.sources.root_path), "PNG image (*.png)")
         dialog.setAcceptMode(QFileDialog.AcceptMode.AcceptSave)
@@ -456,7 +460,14 @@ class MainWindow(QMainWindow):
         if not dialog.exec():
             return
         (path,) = dialog.selectedFiles()
-        if rgb_to_image(self.measurement.rgb).save(path, "PNG"):
+        image = rgb_to_image(model.rgb, alpha=model.selection_alpha())
+        image.setText("SelectedPixels", str(model.pixel_count))
+        scale = self.controls.scale.value()
+        area = self._area_cm2()
+        if area is not None:
+            image.setText("ScalePxPerCm", str(scale))
+            image.setText("SelectedAreaCm2", str(area))
+        if image.save(path, "PNG"):
             self.statusBar().showMessage(f"Saved {path}", 5000)
         else:
             self.statusBar().showMessage(f"Could not save {path}", 8000)
@@ -497,7 +508,7 @@ class MainWindow(QMainWindow):
         if self._colour_correction is not None:
             rgb = self._colour_correction.apply(rgb)
         controls = self.controls
-        return adjust_display(
+        adjusted = adjust_display(
             rgb,
             brightness=controls.brightness.value(),
             contrast=controls.contrast.value(),
@@ -509,6 +520,8 @@ class MainWindow(QMainWindow):
                 controls.yellow_blue.value(),
             ),
         )
+        table = controls.curves.table
+        return adjusted if table is None else table[adjusted, np.arange(3)]
 
     def _auto_correct_colour(self) -> None:
         """Fit a correction from the trial and apply it to the whole image."""
@@ -623,7 +636,7 @@ class MainWindow(QMainWindow):
     def _update_selection_tool(self) -> None:
         """Set the interactive tool according to the current source and controls."""
         enabled = self.measurement is not None
-        self.image.set_selection_tool(self.controls.selection_tool.currentData() if enabled else None)
+        self.image.set_selection_tool(self.controls.selection_tool.current_tool if enabled else None)
         self._sync_preview()
 
     def _sync_preview(self) -> None:
@@ -644,6 +657,7 @@ class MainWindow(QMainWindow):
         self.exclude_action.setEnabled(can_modify_preview)
         self.dilate_action.setEnabled(can_morph)
         self.erode_action.setEnabled(can_morph)
+        self.fill_action.setEnabled(can_modify_preview)
         self.remove_action.setEnabled(draft is not None and idle)
         self.cancel_action.setEnabled(draft is not None or not idle)
         self.copy_overlay_action.setEnabled(model is not None and bool(count or model.regions))
@@ -658,9 +672,9 @@ class MainWindow(QMainWindow):
             self.controls.preview.setText(f"{count:,} px in preview\n{hint}")
         elif self._live:
             self.controls.preview.setText("Capture a frame to measure.")
-        elif model is not None and self.controls.selection_tool.currentData() == "polygon":
+        elif model is not None and self.controls.selection_tool.current_tool == "polygon":
             self.controls.preview.setText("Click along the outline to draw a polygon.")
-        elif model is not None and self.controls.selection_tool.currentData() is not None:
+        elif model is not None and self.controls.selection_tool.current_tool is not None:
             self.controls.preview.setText("Drag over a representative patch of film.")
         else:
             self.controls.preview.setText("Select a film pixel to begin.")
@@ -688,6 +702,14 @@ class MainWindow(QMainWindow):
             else:
                 self._sync_preview()
 
+    def _fill_preview(self) -> None:
+        """Fill the holes in the current trial without committing it."""
+        if model := self.measurement:
+            self._preview_timer.stop()
+            model.update_bounds(self.histograms.bounds())
+            model.fill_preview()
+            self._sync_preview()
+
     def _remove(self) -> None:
         """Remove the selected region or discard the current trial."""
         if model := self.measurement:
@@ -712,14 +734,20 @@ class MainWindow(QMainWindow):
         """Show the included pixel count and calibrated area."""
         model = self.measurement
         pixels = model.pixel_count if model is not None else 0
-        scale = self.controls.scale.value()
-        area_um2 = model.area(scale / MICROMETRES_PER_CENTIMETRE) if model is not None else None
+        area = self._area_cm2()
         self.controls.pixels.setText(f"{pixels:,} px")
-        if scale > 0:
-            area_cm2 = (area_um2 or 0) / MICROMETRES_PER_CENTIMETRE**2
-            self.controls.area.setText(f"{area_cm2:,.6g} cm²")
+        if area is not None:
+            self.controls.area.setText(f"{area:,.6g} cm²")
         else:
             self.controls.area.setText("Set a scale to calculate area")
+
+    def _area_cm2(self) -> float | None:
+        """Calculate the displayed and exported area from the current scale."""
+        scale = self.controls.scale.value()
+        if scale <= 0:
+            return None
+        pixels = self.measurement.pixel_count if self.measurement is not None else 0
+        return pixels / scale**2
 
     def closeEvent(self, event) -> None:
         """Stop capture and preview updates before closing the window.
@@ -732,6 +760,7 @@ class MainWindow(QMainWindow):
         self._preview_timer.stop()
         self.image.close()
         self.histograms.close()
+        self.controls.curves.close()
         super().closeEvent(event)
 
 

@@ -12,17 +12,26 @@ before committing regions.
 3. Cancel the trial with :kbd:`Esc` and use :doc:`selecting_regions` to measure
    the film on the corrected image.
 
-Use the sliders under **Display adjustments** for manual control.
+Use **Display adjustments** to edit the transfer curve or move the sliders.
 
 * **Tone** controls brightness and contrast.
 * **Hue / Saturation** controls hue rotation and saturation.
 * **Colour balance** controls the cyan–red, magenta–green and yellow–blue
   balances.
+* **Curves** edits the transfer function for the displayed image.
 
-Manual sliders apply after automatic correction. They recalculate an active
+On the **Curves** tab, choose **Value** to adjust all RGB channels or choose
+**Red**, **Green** or **Blue** to adjust one channel. Click the plot to add a
+control point, drag a point to change the mapping, or right-click an interior
+point to remove it. The input and output axes run from zero to one, where one
+is the maximum channel intensity. **Reset curve** restores the active channel's
+diagonal.
+
+The sliders apply after automatic correction, followed by the shared Value
+curve and then the individual channel curves. They recalculate an active
 colour-matching trial using its current ranges. Regions you have already
-committed retain their selected pixels. **Reset display** clears the manual
-adjustments and automatic correction.
+committed retain their selected pixels. **Reset display** clears the curves,
+sliders and automatic correction.
 
 The preview, histograms, selections and plain image exports use the same
 adjusted pixel values. A correction therefore changes the intensities used by
