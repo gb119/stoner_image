@@ -15,10 +15,14 @@ import pyqtgraph as pg
 from PyQt6.QtCore import QEvent, QLineF, QPointF, QRectF, Qt, pyqtSignal
 from PyQt6.QtGui import QMouseEvent, QPainterPath, QPolygonF
 from PyQt6.QtWidgets import (
+    QButtonGroup,
+    QGraphicsEllipseItem,
     QGraphicsLineItem,
     QGraphicsPathItem,
+    QGridLayout,
+    QHBoxLayout,
     QLabel,
-    QVBoxLayout,
+    QToolButton,
     QWidget,
 )
 
@@ -33,7 +37,7 @@ from .measurement import (
     ROIShape,
 )
 
-type SelectionTool = ROIShape | Literal["polygon"]
+type SelectionTool = ROIShape | Literal["polygon", "flood", "brush", "eraser"]
 
 
 class ImageView(pg.GraphicsLayoutWidget):
@@ -48,6 +52,10 @@ class ImageView(pg.GraphicsLayoutWidget):
             Emits a rectangle or ellipse drawn on the image.
         polygon_selected (pyqtSignal):
             Emits a completed polygon outline.
+        flood_selected (pyqtSignal):
+            Emits the pixel where a flood fill starts.
+        brush_stroke (pyqtSignal):
+            Emits the endpoints of a brush stroke segment and whether it erases.
         polygon_drawing_changed (pyqtSignal):
             Emitted when the in-progress polygon changes.
         calibration_anchor_set (pyqtSignal):
@@ -65,6 +73,8 @@ class ImageView(pg.GraphicsLayoutWidget):
     pixel_clicked = pyqtSignal(int, int)
     roi_selected = pyqtSignal(object)
     polygon_selected = pyqtSignal(object)
+    flood_selected = pyqtSignal(object)
+    brush_stroke = pyqtSignal(object, object, bool)
     polygon_drawing_changed = pyqtSignal()
     calibration_anchor_set = pyqtSignal()
     calibration_line_measured = pyqtSignal(float)
@@ -74,11 +84,20 @@ class ImageView(pg.GraphicsLayoutWidget):
         self._view = self.addViewBox(lockAspect=True, invertY=True, enableMenu=False)
         self._image = pg.ImageItem(axisOrder="row-major")
         self._overlay = pg.ImageItem(axisOrder="row-major")
+        self._brush_border = QGraphicsEllipseItem()
+        self._brush_outline = QGraphicsEllipseItem(self._brush_border)
+        for item, colour, width in ((self._brush_border, "#141820", 3), (self._brush_outline, "white", 1)):
+            item.setPen(pg.mkPen(colour, width=width, cosmetic=True))
+            item.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self._brush_border.setZValue(10)
+        self._brush_border.hide()
+        self.set_brush_diameter(1)
         self._roi_outline = QGraphicsPathItem()
         self._roi_outline.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         self._roi_outline.setPen(pg.mkPen("#65dcff", width=2, style=Qt.PenStyle.DashLine, cosmetic=True))
         self._tool: SelectionTool | None = None
         self._roi_start: Pixel | None = None
+        self._stroke_last: Pixel | None = None
         self._draft_roi: ROI | Polygon | None = None
         self._polygon_vertices: list[ImagePoint] = []
         self._polygon_start_marker = pg.ScatterPlotItem(size=8, brush="#65dcff")
@@ -95,6 +114,7 @@ class ImageView(pg.GraphicsLayoutWidget):
         self._view.addItem(self._polygon_start_marker, ignoreBounds=True)
         self._view.addItem(self._seed, ignoreBounds=True)
         self._view.addItem(self._calibration_line, ignoreBounds=True)
+        self._view.addItem(self._brush_border, ignoreBounds=True)
         self.scene().sigMouseClicked.connect(self._on_click)
 
     def set_dark_mode(self, dark: bool) -> None:
@@ -129,6 +149,8 @@ class ImageView(pg.GraphicsLayoutWidget):
     def clear_image(self) -> None:
         """Clear the image, overlays and in-progress interaction tools."""
         self._roi_start = None
+        self._stroke_last = None
+        self._brush_border.hide()
         self.cancel_polygon()
         self.end_calibration()
         self._image.clear()
@@ -187,12 +209,14 @@ class ImageView(pg.GraphicsLayoutWidget):
 
         Args:
             tool (SelectionTool | None):
-                Rectangle, ellipse or polygon tool. Use ``None`` for the point tool.
+                Interactive tool to activate. Use ``None`` for the point tool.
         """
         if tool == self._tool:
             return
         self._tool = tool
         self._roi_start = None
+        self._stroke_last = None
+        self._brush_border.hide()
         self.cancel_polygon()
         self._draw_roi(self._draft_roi)
         self._update_tool_cursor()
@@ -207,12 +231,26 @@ class ImageView(pg.GraphicsLayoutWidget):
         """
         return self._calibrating
 
+    def set_brush_diameter(self, diameter: int) -> None:
+        """Set the pointer outline to the brush diameter in source image units.
+
+        Args:
+            diameter (int):
+                Diameter in image pixels.
+        """
+        radius = diameter / 2
+        rect = QRectF(-radius, -radius, diameter, diameter)
+        self._brush_border.setRect(rect)
+        self._brush_outline.setRect(rect)
+
     def begin_calibration(self) -> None:
         """Arm the two-click line tool while preserving the selection preview."""
         self._calibrating = True
         self._calibration_start = None
         self._calibration_line.hide()
         self._roi_start = None
+        self._stroke_last = None
+        self._brush_border.hide()
         self.cancel_polygon()
         self._draw_roi(self._draft_roi)
         self._update_tool_cursor()
@@ -232,7 +270,7 @@ class ImageView(pg.GraphicsLayoutWidget):
             self.viewport().unsetCursor()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
-        """Start a rectangular or elliptical drag inside the image.
+        """Start an outline or brush stroke inside the image.
 
         Args:
             event (QMouseEvent):
@@ -240,25 +278,37 @@ class ImageView(pg.GraphicsLayoutWidget):
         """
         if (
             not self._calibrating
-            and self._tool in ("rectangle", "ellipse")
+            and self._tool in ("rectangle", "ellipse", "brush", "eraser")
             and event.button() == Qt.MouseButton.LeftButton
         ):
             scene_pos = self.mapToScene(event.position().toPoint())
             if self._view.sceneBoundingRect().contains(scene_pos):
-                self._roi_start = self._pixel_at(scene_pos)
-                if self._roi_start is not None:
+                pixel = self._pixel_at(scene_pos)
+                if pixel is not None:
                     self.setFocus(Qt.FocusReason.MouseFocusReason)
+                    if self._tool in ("brush", "eraser"):
+                        self._stroke_last = pixel
+                        self._update_brush_outline(scene_pos)
+                        self.brush_stroke.emit(pixel, pixel, self._tool == "eraser")
+                    else:
+                        self._roi_start = pixel
                     event.accept()
                     return
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        """Update the outline or calibration line during pointer movement.
+        """Update the stroke, outline or calibration line during pointer movement.
 
         Args:
             event (QMouseEvent):
                 Qt mouse movement event in view coordinates.
         """
+        if self._tool in ("brush", "eraser"):
+            self._update_brush_outline(self.mapToScene(event.position().toPoint()))
+        if self._stroke_last is not None:
+            self._extend_stroke(event)
+            event.accept()
+            return
         if self._calibration_start is not None:
             scene_pos = self.mapToScene(event.position().toPoint())
             point = self._image.mapFromScene(scene_pos)
@@ -274,12 +324,17 @@ class ImageView(pg.GraphicsLayoutWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        """Complete an active region drag.
+        """Complete an active outline or brush stroke.
 
         Args:
             event (QMouseEvent):
                 Qt mouse release event in view coordinates.
         """
+        if self._stroke_last is not None and event.button() == Qt.MouseButton.LeftButton:
+            self._extend_stroke(event)
+            self._stroke_last = None
+            event.accept()
+            return
         if self._roi_start is not None and event.button() == Qt.MouseButton.LeftButton:
             roi = self._roi_at(event)
             self._roi_start = None
@@ -289,6 +344,34 @@ class ImageView(pg.GraphicsLayoutWidget):
             event.accept()
             return
         super().mouseReleaseEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        """Hide the brush outline when the pointer leaves the image view.
+
+        Args:
+            event (QEvent):
+                Qt event for leaving the view.
+        """
+        self._brush_border.hide()
+        super().leaveEvent(event)
+
+    def _update_brush_outline(self, scene_pos: QPointF) -> None:
+        """Centre the outline on the same pixel that receives the stroke."""
+        pixel = self._pixel_at(scene_pos) if self._view.sceneBoundingRect().contains(scene_pos) else None
+        if self._calibrating or pixel is None:
+            self._brush_border.hide()
+            return
+        x, y = pixel
+        self._brush_border.setPos(x + 0.5, y + 0.5)
+        self._brush_border.show()
+
+    def _extend_stroke(self, event: QMouseEvent) -> None:
+        """Paint a continuous segment between consecutive brush positions."""
+        pixel = self._pixel_at(self.mapToScene(event.position().toPoint()), clamp=True)
+        previous = self._stroke_last
+        if pixel is not None and previous is not None and pixel != previous:
+            self._stroke_last = pixel
+            self.brush_stroke.emit(previous, pixel, self._tool == "eraser")
 
     def _roi_at(self, event: QMouseEvent) -> ROI | None:
         """Build the region between the drag origin and pointer position."""
@@ -340,6 +423,8 @@ class ImageView(pg.GraphicsLayoutWidget):
             self._click_calibration_point(self._image.mapFromScene(scene_pos))
         elif self._tool == "polygon":
             self._click_polygon(scene_pos)
+        elif self._tool == "flood":
+            self.flood_selected.emit(pixel)
         elif self._tool is None:
             self.pixel_clicked.emit(*pixel)
 
@@ -428,10 +513,10 @@ class ImageView(pg.GraphicsLayoutWidget):
 
 
 class ChannelHistograms(QWidget):
-    """Show an aligned intensity histogram and editable range per channel.
+    """Overlay the channel histograms and show one editable range at a time.
 
-    The plots use logarithmic counts with a linear intensity axis. Each plot
-    starts empty until full-image or sample counts are supplied.
+    The plot uses logarithmic counts with a linear intensity axis. The four
+    ranges stay visible during a colour trial. The active range can be dragged.
 
     Attributes:
         ranges_changed (pyqtSignal):
@@ -445,7 +530,7 @@ class ChannelHistograms(QWidget):
     """
 
     ranges_changed = pyqtSignal()
-    CHANNELS = ("R", "G", "B", "Grey")
+    CHANNELS = ("R", "G", "B", "K")
     BIN_EDGES = np.arange(257) - 0.5
     CAPTION = "Colour histograms (log count)"
 
@@ -453,40 +538,57 @@ class ChannelHistograms(QWidget):
         super().__init__()
         self._plots = pg.GraphicsLayoutWidget()
         self._plots.viewport().installEventFilter(self)
-        layout = QVBoxLayout(self)
+        layout = QGridLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self._caption = QLabel(self.CAPTION)
-        layout.addWidget(self._caption)
-        layout.addWidget(self._plots)
+        layout.addWidget(self._caption, 0, 0)
+        layout.addWidget(self._plots, 1, 0)
+        selector = QWidget()
+        selector_layout = QHBoxLayout(selector)
+        selector_layout.setContentsMargins(0, 6, 8, 0)
+        selector_layout.setSpacing(4)
+        self._channel_buttons = QButtonGroup(self)
+        for index, (letter, name) in enumerate(zip(self.CHANNELS, ("Red", "Green", "Blue", "Greyscale"), strict=True)):
+            button = QToolButton()
+            button.setText(letter)
+            button.setAccessibleName(f"{name} histogram range")
+            button.setToolTip(f"Edit the {name.lower()} range")
+            button.setCheckable(True)
+            side = max(23, button.fontMetrics().height() + 6)
+            button.setFixedSize(side, side)
+            self._channel_buttons.addButton(button, index)
+            selector_layout.addWidget(button)
+        self._channel_buttons.button(0).setChecked(True)
+        self._channel_buttons.idToggled.connect(self._change_active_channel)
+        layout.addWidget(selector, 1, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+
+        self._plot = self._plots.addPlot(enableMenu=False)
+        self._plot.setMouseEnabled(x=False, y=False)
+        self._plot.hideButtons()
+        self._plot.setLogMode(x=False, y=True)
+        self._plot.setXRange(0, 255, padding=0.01)
+        self._plot.getAxis("left").setWidth(51)
         self._curves: list[pg.PlotDataItem] = []
-        self._channels: list[pg.PlotItem] = []
         self._ranges: list[pg.LinearRegionItem] = []
         self._markers: list[pg.InfiniteLine] = []
         self._image_counts: HistogramCounts | None = None
         self._setting_ranges = False
-        for row in range(len(self.CHANNELS)):
-            self._add_channel(row)
+        self._selection_visible = False
+        for _ in self.CHANNELS:
+            self._add_channel()
         self.set_dark_mode(False)
         self.clear_selection()
 
-    def _add_channel(self, row: int) -> None:
-        """Add a logarithmic histogram and its interactive range controls."""
-        plot = self._plots.addPlot(row=row, col=0, enableMenu=False)
-        plot.setMouseEnabled(x=False, y=False)
-        plot.hideButtons()
-        plot.setLogMode(x=False, y=True)
-        plot.setXRange(0, 255, padding=0.01)
-        plot.getAxis("left").setWidth(51)
-        plot.getAxis("left").setStyle(showValues=False)
-        plot.showAxis("bottom", row == 3)
-        self._channels.append(plot)
+    def _add_channel(self) -> None:
+        """Add a channel curve and range controls to the shared plot."""
         # A step keeps an isolated nonzero bin visible between gaps at zero count.
-        self._curves.append(plot.plot(stepMode="center", connect="finite"))
+        self._curves.append(self._plot.plot(stepMode="center", connect="finite"))
         region = pg.LinearRegionItem((0, 255), bounds=(0, 255), swapMode="sort")
         marker = pg.InfiniteLine()
+        marker.setZValue(3)
         region.sigRegionChanged.connect(self._emit_change)
-        plot.addItem(region, ignoreBounds=True)
-        plot.addItem(marker, ignoreBounds=True)
+        self._plot.addItem(region, ignoreBounds=True)
+        self._plot.addItem(marker, ignoreBounds=True)
         self._ranges.append(region)
         self._markers.append(marker)
 
@@ -497,35 +599,27 @@ class ChannelHistograms(QWidget):
             dark (bool):
                 Use the dark theme colours when true.
         """
-        self._plots.setBackground("#141820" if dark else "#f8fafd")
-        colours = (
+        background = "#141820" if dark else "#f8fafd"
+        self._plots.setBackground(background)
+        self._channel_colours = (
             ("#ff8189", "#69dea9", "#81b5ff", "#cad5e6") if dark else ("#a52843", "#176a4b", "#245eb0", "#435875")
         )
         axis_colour = "#aebbd0" if dark else "#515f75"
-        for label, colour, plot, curve, region, marker in zip(
-            self.CHANNELS,
-            colours,
-            self._channels,
-            self._curves,
-            self._ranges,
-            self._markers,
-            strict=True,
+        for side in ("left", "bottom"):
+            axis = self._plot.getAxis(side)
+            axis.setPen(axis_colour)
+            axis.setTextPen(axis_colour)
+        for index, (colour, curve, marker) in enumerate(
+            zip(self._channel_colours, self._curves, self._markers, strict=True)
         ):
-            plot.setLabel("left", label, color=colour)
-            for side in ("left", "bottom"):
-                axis = plot.getAxis(side)
-                axis.setPen(axis_colour)
-                axis.setTextPen(axis_colour)
             curve.setPen(pg.mkPen(colour, width=1.4))
-            shade = pg.mkColor(colour)
-            shade.setAlpha(48)
-            region.setBrush(shade)
-            hover = pg.mkColor(colour)
-            hover.setAlpha(75)
-            region.setHoverBrush(hover)
-            for line in region.lines:
-                line.setPen(colour)
+            self._channel_buttons.button(index).setStyleSheet(
+                f"QToolButton {{color: {colour}; border: 1px solid {colour}; background: transparent; padding: 0;}}"
+                f"QToolButton:checked {{background: {colour}; color: {background};}}"
+                f"QToolButton:focus {{border: 2px solid {axis_colour};}}"
+            )
             marker.setPen("white" if dark else "#132032", width=1)
+        self._style_ranges()
 
     def set_counts(self, counts: HistogramCounts) -> None:
         """Store and display the histograms for the full image.
@@ -563,7 +657,7 @@ class ChannelHistograms(QWidget):
                 curve.clear()
 
     def show_selection(self, bounds: Bounds, values: tuple[int, ...]) -> None:
-        """Show a selection range and a seed marker on each histogram.
+        """Show the channel ranges and the seed marker for the active channel.
 
         Args:
             bounds (Bounds):
@@ -575,14 +669,45 @@ class ChannelHistograms(QWidget):
         for region, marker, limits, value in zip(self._ranges, self._markers, bounds, values, strict=True):
             region.setRegion(limits)
             marker.setValue(value)
-            region.show()
-            marker.show()
         self._setting_ranges = False
+        self._selection_visible = True
+        self._show_active_range()
 
     def clear_selection(self) -> None:
-        """Hide the range and seed markers on all histograms."""
-        for item in (*self._ranges, *self._markers):
-            item.hide()
+        """Hide the displayed range and seed marker."""
+        self._selection_visible = False
+        self._show_active_range()
+
+    def _change_active_channel(self, _index: int, checked: bool) -> None:
+        """Switch which histogram range is emphasised and draggable."""
+        if checked:
+            self._style_ranges()
+            self._show_active_range()
+
+    def _style_ranges(self) -> None:
+        """Draw passive bands more faintly and behind the editable band."""
+        selected = self._channel_buttons.checkedId()
+        for index, (region, colour) in enumerate(zip(self._ranges, self._channel_colours, strict=True)):
+            active = index == selected
+            region.setMovable(active)
+            region.setZValue(2 if active else 1)
+            shade = pg.mkColor(colour)
+            shade.setAlpha(48 if active else 15)
+            region.setBrush(shade)
+            hover = pg.mkColor(colour)
+            hover.setAlpha(75 if active else 15)
+            region.setHoverBrush(hover)
+            edge = pg.mkColor(colour)
+            edge.setAlpha(255 if active else 90)
+            for line in region.lines:
+                line.setPen(edge)
+
+    def _show_active_range(self) -> None:
+        """Show the trial bands and mark the seed on the active channel."""
+        active = self._channel_buttons.checkedId() if self._selection_visible else -1
+        for index, (region, marker) in enumerate(zip(self._ranges, self._markers, strict=True)):
+            region.setVisible(self._selection_visible)
+            marker.setVisible(index == active)
         self._plots.viewport().unsetCursor()
 
     def _update_hover_cursor(self, event: QMouseEvent) -> None:
@@ -592,7 +717,7 @@ class ChannelHistograms(QWidget):
         items = self._plots.scene().itemsNearEvent(hit, hoverable=True)
         viewport = self._plots.viewport()
         for item in items:
-            if isinstance(item, (pg.InfiniteLine, pg.LinearRegionItem)) and item.movable:
+            if isinstance(item, (pg.InfiniteLine, pg.LinearRegionItem)) and item.isVisible() and item.movable:
                 cursor = (
                     Qt.CursorShape.SizeHorCursor
                     if isinstance(item, pg.InfiniteLine)

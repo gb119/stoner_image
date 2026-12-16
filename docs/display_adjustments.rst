@@ -44,3 +44,8 @@ sliders and automatic correction.
 The preview, histograms, selections and plain image exports use the same
 adjusted pixel values. A correction therefore changes the intensities used by
 later colour matches and saved images.
+
+During a live feed, focus a display adjustment to pause the camera on its
+latest frame. The preview and histograms update as you edit this frame.
+Move focus out of **Display adjustments** to resume capture with the new
+settings.

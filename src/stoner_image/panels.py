@@ -7,7 +7,7 @@ the source, calibration, selection tools and display adjustments.
 from pathlib import Path
 
 from PyQt6.QtCore import QDir, QEvent, QPointF, QRectF, QSignalBlocker, QSize, QStandardPaths, Qt, pyqtSignal
-from PyQt6.QtGui import QFileSystemModel, QIcon, QImageReader, QPainter, QPen, QPixmap, QPolygonF
+from PyQt6.QtGui import QFileSystemModel, QIcon, QImageReader, QPainter, QPalette, QPen, QPixmap, QPolygonF
 from PyQt6.QtMultimedia import QCameraDevice
 from PyQt6.QtWidgets import (
     QButtonGroup,
@@ -37,7 +37,13 @@ SELECTION_TOOLS = (
     ("rectangle", "Rectangle ROI"),
     ("ellipse", "Ellipse ROI"),
     ("polygon", "Polygon"),
+    ("flood", "Flood fill"),
+    ("brush", "Brush"),
+    ("eraser", "Eraser"),
 )
+TOOL_ICON_SIZE = 28
+BRUSH_DIAMETERS = (1, 3, 5, 11, 21, 41, 81)
+BRUSH_ICON_SIZE = 32
 
 
 def _image_patterns() -> list[str]:
@@ -271,7 +277,7 @@ class SelectionToolbar(QWidget):
         for index, (tool, name) in enumerate(SELECTION_TOOLS):
             button = QToolButton()
             button.setCheckable(True)
-            button.setIconSize(QSize(22, 22))
+            button.setIconSize(QSize(TOOL_ICON_SIZE, TOOL_ICON_SIZE))
             button.setAccessibleName(name)
             button.setToolTip(name)
             button.setObjectName(tool or "point")
@@ -300,11 +306,13 @@ class SelectionToolbar(QWidget):
     def _update_icons(self) -> None:
         """Draw the tool symbols using the current palette."""
         for index, (tool, _) in enumerate(SELECTION_TOOLS):
-            pixmap = QPixmap(44, 44)
+            pixmap = QPixmap(2 * TOOL_ICON_SIZE, 2 * TOOL_ICON_SIZE)
             pixmap.setDevicePixelRatio(2)
             pixmap.fill(Qt.GlobalColor.transparent)
             painter = QPainter(pixmap)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            scale = TOOL_ICON_SIZE / 22
+            painter.scale(scale, scale)
             painter.setPen(QPen(self.palette().buttonText().color(), 1.5))
             if tool is None:
                 painter.drawEllipse(QRectF(6, 6, 10, 10))
@@ -314,15 +322,80 @@ class SelectionToolbar(QWidget):
                 painter.drawRect(QRectF(3, 5, 16, 12))
             elif tool == "ellipse":
                 painter.drawEllipse(QRectF(3, 5, 16, 12))
-            else:
+            elif tool == "polygon":
                 painter.drawPolygon(
                     QPolygonF([QPointF(3, 7), QPointF(13, 3), QPointF(19, 10), QPointF(16, 18), QPointF(5, 17)])
                 )
+            elif tool == "flood":
+                painter.drawPolygon(QPolygonF([QPointF(3, 11), QPointF(9, 5), QPointF(15, 11), QPointF(9, 17)]))
+                painter.drawLine(3, 11, 15, 11)
+                painter.drawLine(9, 5, 9, 2)
+                painter.drawEllipse(QRectF(16, 13, 3, 4))
+            elif tool == "brush":
+                painter.drawLine(10, 12, 18, 4)
+                painter.drawPolygon(QPolygonF([QPointF(4, 18), QPointF(6, 11), QPointF(11, 12), QPointF(10, 17)]))
+            elif tool == "eraser":
+                painter.drawPolygon(QPolygonF([QPointF(3, 13), QPointF(12, 4), QPointF(18, 10), QPointF(9, 19)]))
+                painter.drawLine(8, 8, 14, 14)
             painter.end()
             self._buttons.button(index).setIcon(QIcon(pixmap))
 
     def changeEvent(self, event: QEvent) -> None:
         """Refresh the tool icons when Qt changes the palette.
+
+        Args:
+            event (QEvent):
+                Widget change event.
+        """
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.PaletteChange:
+            self._update_icons()
+
+
+class BrushSizePicker(QComboBox):
+    """Choose a brush diameter from contrasting circles of increasing size."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setAccessibleName("Brush diameter in pixels")
+        self.setIconSize(QSize(BRUSH_ICON_SIZE, BRUSH_ICON_SIZE))
+        for diameter in BRUSH_DIAMETERS:
+            self.addItem("", diameter)
+            index = self.count() - 1
+            label = f"{diameter} px"
+            self.setItemData(index, label, Qt.ItemDataRole.ToolTipRole)
+            self.setItemData(index, label, Qt.ItemDataRole.AccessibleTextRole)
+        self.setCurrentIndex(self.findData(5))
+        self.currentIndexChanged.connect(self._describe_size)
+        self._describe_size(self.currentIndex())
+        self._update_icons()
+
+    def _describe_size(self, index: int) -> None:
+        """Expose the chosen diameter as text for tooltips and assistive tools."""
+        label = self.itemData(index, Qt.ItemDataRole.ToolTipRole)
+        self.setToolTip(label)
+        self.setAccessibleDescription(label)
+
+    def _update_icons(self) -> None:
+        """Draw the circles with the active theme's foreground colour."""
+        colour = self.palette().color(QPalette.ColorGroup.Active, QPalette.ColorRole.ButtonText)
+        centre = QPointF(BRUSH_ICON_SIZE / 2, BRUSH_ICON_SIZE / 2)
+        for index in range(self.count()):
+            pixmap = QPixmap(BRUSH_ICON_SIZE * 2, BRUSH_ICON_SIZE * 2)
+            pixmap.setDevicePixelRatio(2)
+            pixmap.fill(Qt.GlobalColor.transparent)
+            painter = QPainter(pixmap)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(colour)
+            # Even visual steps distinguish the smallest brush sizes at menu scale.
+            radius = 2 + 2 * index
+            painter.drawEllipse(centre, radius, radius)
+            painter.end()
+            self.setItemIcon(index, QIcon(pixmap))
+
+    def changeEvent(self, event: QEvent) -> None:
+        """Refresh the brush previews when the application palette changes.
 
         Args:
             event (QEvent):
@@ -377,6 +450,10 @@ class ControlsPanel(QWidget):
             Cancel the active selection or calibration action.
         display_tabs (QTabWidget):
             Tone, hue and saturation, colour balance and curves tabs.
+        display_adjustments (QGroupBox):
+            Group owning the display controls and their keyboard focus.
+        brush_diameter (BrushSizePicker):
+            Brush and eraser diameter in image pixels.
         curves (CurvePlot):
             Transfer-curve editor for the shared value and RGB channels.
         auto_colour_button (QPushButton):
@@ -408,6 +485,14 @@ class ControlsPanel(QWidget):
         self.area = QLabel("Set a scale to calculate area")
         self.area.setWordWrap(True)
         self.selection_tool = SelectionToolbar()
+        self.brush_diameter = BrushSizePicker()
+        self._brush_size = QWidget()
+        brush_layout = QFormLayout(self._brush_size)
+        brush_layout.setContentsMargins(0, 0, 0, 0)
+        brush_layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.FieldsStayAtSizeHint)
+        brush_layout.addRow("Brush si&ze", self.brush_diameter)
+        self.selection_tool.changed.connect(self._update_brush_availability)
+        self._update_brush_availability()
         self.preview = QLabel("Select a film pixel to begin.")
         self.preview.setWordWrap(True)
         self.dilate = QToolButton()
@@ -425,8 +510,8 @@ class ControlsPanel(QWidget):
             buttons.addWidget(button)
         buttons.addStretch()
 
-        display = QGroupBox("Display adjustments")
-        display_layout = QVBoxLayout(display)
+        self.display_adjustments = QGroupBox("Display adjustments")
+        display_layout = QVBoxLayout(self.display_adjustments)
         self.display_tabs = QTabWidget()
         tabs = (
             ("Tone", (self.brightness, self.contrast)),
@@ -446,6 +531,7 @@ class ControlsPanel(QWidget):
         self.curves = CurvePlot()
         self.curves.changed.connect(self.display_changed)
         channel = QComboBox()
+        channel.installEventFilter(self)
         channel.setAccessibleName("Curve channel")
         channel.addItems(("Value", "Red", "Green", "Blue"))
         channel.currentIndexChanged.connect(self.curves.set_channel)
@@ -458,7 +544,7 @@ class ControlsPanel(QWidget):
         curve_controls.addWidget(channel, stretch=1)
         curve_controls.addWidget(reset_curve)
         curves_layout.addLayout(curve_controls)
-        curves_layout.addWidget(self.curves)
+        curves_layout.addWidget(self.curves, alignment=Qt.AlignmentFlag.AlignTop)
         self.display_tabs.addTab(curves_page, "Curves")
 
         self.auto_colour_button = QPushButton("Auto-colour correct")
@@ -473,6 +559,7 @@ class ControlsPanel(QWidget):
         selection = QGroupBox("Selection")
         selection_layout = QVBoxLayout(selection)
         selection_layout.addWidget(self.selection_tool)
+        selection_layout.addWidget(self._brush_size)
         selection_layout.addWidget(self.preview)
         selection_layout.addLayout(morphology)
         selection_layout.addLayout(buttons)
@@ -481,19 +568,54 @@ class ControlsPanel(QWidget):
         measurement_layout.addWidget(self.pixels)
         measurement_layout.addWidget(self.area)
         layout = QVBoxLayout(self)
-        for group in (display, calibration, selection, measurement):
+        for group in (self.display_adjustments, calibration, selection, measurement):
             layout.addWidget(group)
         layout.addStretch()
+
+    def set_selection_enabled(self, enabled: bool) -> None:
+        """Enable selection tools and update availability of brush sizing.
+
+        Args:
+            enabled (bool):
+                Whether the current image accepts selection gestures.
+        """
+        self.selection_tool.setEnabled(enabled)
+        self._update_brush_availability()
+
+    def _update_brush_availability(self) -> None:
+        """Enable brush sizing when an available brush or eraser is selected."""
+        self._brush_size.setEnabled(
+            self.selection_tool.isEnabled() and self.selection_tool.current_tool in ("brush", "eraser")
+        )
 
     def _slider(self, name: str, *, limit: int = 100, unit: str = "") -> QSlider:
         """Build a centred slider with a value tooltip and change signal."""
         slider = QSlider(Qt.Orientation.Horizontal)
+        slider.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        slider.installEventFilter(self)
         slider.setRange(-limit, limit)
         slider.setAccessibleName(name)
         slider.valueChanged.connect(lambda value: slider.setToolTip(f"{name} {value:+d}{unit}"))
         slider.valueChanged.connect(self.display_changed)
         slider.setToolTip(f"{name} +0{unit}")
         return slider
+
+    def eventFilter(self, watched, event: QEvent) -> bool:
+        """Focus display controls before they receive a wheel adjustment.
+
+        Args:
+            watched (QObject):
+                Display control receiving the event.
+            event (QEvent):
+                Event being filtered.
+
+        Returns:
+            (bool):
+                Whether the base filter handled the event.
+        """
+        if event.type() == QEvent.Type.Wheel and isinstance(watched, QWidget):
+            watched.setFocus(Qt.FocusReason.MouseFocusReason)
+        return super().eventFilter(watched, event)
 
     def reset_display(self) -> bool:
         """Reset sliders and curves without emitting a display change.

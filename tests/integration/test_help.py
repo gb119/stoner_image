@@ -1,10 +1,13 @@
 """Exercise the user guide and About actions through the Help menu."""
 
 from importlib.metadata import version
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtWidgets import QDialog, QLabel, QPlainTextEdit
 
 from stoner_image import app
 
@@ -51,14 +54,27 @@ def test_user_guide_falls_back_to_the_published_guide(window, monkeypatch, tmp_p
     assert browser.call_args.args[0].toString() == "https://gb119.github.io/stoner_image/index.html"
 
 
-def test_about_displays_the_installed_version(window, monkeypatch):
-    """Read the version from distribution metadata when showing About."""
-    about = Mock()
-    monkeypatch.setattr(app.QMessageBox, "about", about)
-
+def test_about_displays_the_installed_version_and_licence(qtbot, window):
+    """Show the installed version and open the full licence from its link."""
     _help_action(window, "&About Stoner Image").trigger()
-
-    about.assert_called_once_with(window, "About Stoner Image", f"Stoner Image\nVersion {version('stoner-image')}")
+    dialog = window.findChild(QDialog)
+    labels = dialog.findChildren(QLabel)
+    identity = next(label for label in labels if "Version" in label.text())
+    details = next(label for label in labels if "MIT License" in label.text())
+    logo = next(label for label in labels if label.accessibleName() == "Stoner Image logo")
+    licence_view = dialog.findChild(QPlainTextEdit)
+    assert f"Version {version('stoner-image')}" in identity.text()
+    assert not logo.pixmap().isNull()
+    assert logo.geometry().left() > identity.geometry().left()
+    assert details.geometry().top() > logo.geometry().bottom()
+    assert "Copyright © 2026 University of Leeds" in details.text()
+    assert not licence_view.isVisible()
+    link = QPoint(10, details.height() - details.fontMetrics().height() // 2)
+    qtbot.mouseClick(details, Qt.MouseButton.LeftButton, pos=link)
+    qtbot.waitUntil(licence_view.isVisible)
+    expected = (Path(__file__).resolve().parents[2] / "LICENSE").read_text(encoding="utf-8")
+    assert licence_view.toPlainText().strip() == expected.strip()
+    dialog.close()
 
 
 if __name__ == "__main__":

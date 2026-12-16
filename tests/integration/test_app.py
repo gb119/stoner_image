@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QImage
-from PyQt6.QtWidgets import QApplication, QComboBox, QDialogButtonBox, QToolButton
+from PyQt6.QtWidgets import QApplication, QComboBox, QDialogButtonBox, QSplitter, QToolButton
 
 from stoner_image import app
 from stoner_image.imaging import image_to_rgb, rgb_to_image
@@ -374,6 +374,133 @@ def test_histogram_cursor_distinguishes_moving_and_resizing_a_band(qtbot, window
     assert viewport.cursor().shape() == Qt.CursorShape.ArrowCursor
 
 
+def test_histogram_channel_buttons_switch_controls_on_a_shared_plot(qtbot, window):
+    """Keep all channel ranges visible while editing only the active band."""
+    window._set_still(np.full((5, 5, 3), [80, 120, 160], dtype=np.uint8), "Film")
+    click_pixel(qtbot, window, 2, 2)
+    histogram = window.histograms
+    assert histogram._plot.listDataItems() == histogram._curves
+
+    red, _, _, grey = histogram._ranges
+    assert all(band.isVisible() for band in histogram._ranges)
+    assert red.movable and not grey.movable
+    assert red.brush.color().alpha() > grey.brush.color().alpha()
+    qtbot.mouseClick(histogram._channel_buttons.button(3), Qt.MouseButton.LeftButton)
+    assert grey.isVisible() and histogram._markers[3].isVisible()
+    assert red.isVisible() and not histogram._markers[0].isVisible()
+    assert grey.movable and not red.movable and not any(line.movable for line in red.lines)
+    assert grey.zValue() > red.zValue()
+    assert grey.brush.color().alpha() > red.brush.color().alpha()
+    grey.setRegion((110, 130))
+    qtbot.waitUntil(lambda: window.measurement.draft.bounds[3] == (110, 130))
+    assert window.measurement.draft.bounds[0] == (68, 92)
+    assert all(curve.isVisible() for curve in histogram._curves)
+
+
+def test_paint_erase_and_flood_with_the_selection_toolbar(qtbot, window):
+    """Paint a continuous stroke, erase with a larger brush and flood the gap."""
+    window._set_still(np.zeros((9, 9, 3), dtype=np.uint8), "Film")
+    tools = window.controls.selection_tool
+    diameter = window.controls.brush_diameter
+    assert diameter.isVisible() and not diameter.isEnabled()
+    assert all(diameter.itemText(i) == "" and not diameter.itemIcon(i).isNull() for i in range(diameter.count()))
+    brush = tools.findChild(QToolButton, "brush")
+    assert brush.iconSize().width() == 28
+    assert min(brush.width(), brush.height()) >= 28
+    qtbot.mouseClick(brush, Qt.MouseButton.LeftButton)
+    assert diameter.isVisible() and diameter.isEnabled()
+    diameter.setCurrentIndex(diameter.findData(1))
+    assert diameter.toolTip() == "1 px"
+    viewport = window.image.viewport()
+    qtbot.mousePress(viewport, Qt.MouseButton.LeftButton, pos=pixel_position(window, 4, 0))
+    qtbot.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=pixel_position(window, 4, 8))
+    assert window.measurement.draft.mask[:, 4].all()
+    assert window.measurement.draft.mask.sum() == 9
+
+    qtbot.mouseClick(tools.findChild(QToolButton, "eraser"), Qt.MouseButton.LeftButton)
+    assert diameter.isEnabled()
+    diameter.setCurrentIndex(diameter.findData(3))
+    click_pixel(qtbot, window, 4, 4)
+    assert window.measurement.draft.mask[:, 4].tolist() == [True] * 3 + [False] * 3 + [True] * 3
+    qtbot.mouseClick(tools.findChild(QToolButton, "flood"), Qt.MouseButton.LeftButton)
+    assert diameter.isVisible() and not diameter.isEnabled()
+    click_pixel(qtbot, window, 0, 0)
+    assert window.measurement.draft.mask.all()
+    qtbot.keyClick(window.image, Qt.Key.Key_Return, Qt.KeyboardModifier.ShiftModifier)
+    assert window.measurement.regions[1].excluded
+    assert window.measurement.pixel_count == 0
+
+
+def test_brush_outline_tracks_the_pointer_size_and_image_zoom(qtbot, window):
+    """Show the real stroke diameter for both tools and hide it outside the view."""
+    window._set_still(np.zeros((24, 24, 3), dtype=np.uint8), "Film")
+    tools = window.controls.selection_tool
+    diameter = window.controls.brush_diameter
+    image = window.image
+    outline = image._brush_border
+    qtbot.mouseClick(tools.findChild(QToolButton, "brush"), Qt.MouseButton.LeftButton)
+    diameter.setCurrentIndex(diameter.findData(11))
+    qtbot.mouseMove(image.viewport(), pos=pixel_position(window, 12, 12))
+    qtbot.waitUntil(outline.isVisible)
+    assert outline.pos() == QPointF(12.5, 12.5)
+    assert outline.rect().width() == outline.rect().height() == 11
+
+    fitted_width = outline.mapRectToScene(outline.rect()).width()
+    image._view.setRange(xRange=(8, 16), yRange=(8, 16), padding=0)
+    qtbot.waitUntil(lambda: outline.mapRectToScene(outline.rect()).width() > fitted_width)
+    diameter.setCurrentIndex(diameter.findData(3))
+    assert outline.rect().width() == 3
+
+    qtbot.mouseClick(tools.findChild(QToolButton, "eraser"), Qt.MouseButton.LeftButton)
+    qtbot.mouseMove(image.viewport(), pos=pixel_position(window, 13, 13))
+    qtbot.waitUntil(outline.isVisible)
+    assert outline.pos() == QPointF(13.5, 13.5)
+    assert outline.rect().width() == 3
+    QApplication.sendEvent(image, QEvent(QEvent.Type.Leave))
+    assert not outline.isVisible()
+
+    window.calibrate_action.trigger()
+    assert diameter.isVisible() and not diameter.isEnabled()
+    window.cancel_action.trigger()
+    assert diameter.isEnabled()
+
+
+def test_display_adjustments_freeze_and_resume_live_capture(qtbot, window):
+    """Preview edits on the latest frame until focus leaves the adjustment controls."""
+    first = np.full((12, 12, 3), 30, dtype=np.uint8)
+    later = np.full_like(first, 80)
+    window.sources.live.click()
+    window.camera.frame_ready.emit(first)
+    window.activateWindow()
+    window.controls.brightness.setFocus()
+    qtbot.waitUntil(lambda: not window.camera.running)
+    assert "paused" in window.statusBar().currentMessage()
+
+    qtbot.keyClick(window.controls.brightness, Qt.Key.Key_Right)
+    still = window.image.displayed_pixels().copy()
+    assert not np.array_equal(first, still)
+    window.camera.frame_ready.emit(later)
+    np.testing.assert_array_equal(window.image.displayed_pixels(), still)
+    window.controls.contrast.setFocus()
+    assert not window.camera.running
+
+    window.sources.capture.setFocus()
+    qtbot.waitUntil(lambda: window.camera.running)
+    window.camera.frame_ready.emit(later)
+    np.testing.assert_array_equal(window.image.displayed_pixels(), window._adjusted_frame(later))
+
+    tabs = window.controls.display_tabs
+    tabs.setCurrentIndex(tabs.count() - 1)
+    curve = window.controls.curves
+    view = curve._view
+    point = curve.mapFromScene(view.mapViewToScene(QPointF(0.5, 0.7)))
+    qtbot.mouseClick(curve.viewport(), Qt.MouseButton.LeftButton, pos=point)
+    assert not window.camera.running
+    window.sources.capture.click()
+    assert window.measurement is not None
+    assert not window.camera.running
+
+
 @pytest.mark.parametrize("keypad", [False, True])
 def test_morphology_shortcuts_close_a_hole_before_accepting(qtbot, window, keypad):
     """Fill a hole with dilation and erosion before committing the trial."""
@@ -549,6 +676,23 @@ def test_curves_edit_channels_and_reset(qtbot, window):
     assert window.measurement.rgb[0, 0, 0] >= 253
     qtbot.mouseClick(controls.reset_display_button, Qt.MouseButton.LeftButton)
     np.testing.assert_array_equal(window.measurement.rgb, rgb)
+
+
+def test_curves_plot_grows_with_the_display_pane(qtbot, window):
+    """Keep the transfer plot approximately square at different pane widths."""
+    controls = window.controls
+    tabs = controls.display_tabs
+    tabs.setCurrentIndex(tabs.count() - 1)
+    splitter = window.findChild(QSplitter)
+    splitter.setSizes([240, 660, 380])
+    qtbot.waitUntil(lambda: abs(controls.curves.width() - controls.curves.height()) < 25)
+    initial_height = controls.curves.height()
+    assert initial_height > 240
+
+    splitter.setSizes([240, 500, 540])
+    qtbot.waitUntil(lambda: controls.curves.height() > initial_height + 70)
+    view = controls.curves._view
+    assert view.height() == pytest.approx(view.width(), rel=0.1)
 
 
 def test_png_exports_committed_opacity_and_calibration(qtbot, tmp_path, window, monkeypatch):

@@ -81,7 +81,8 @@ Open the user guide and check the version
 Choose :menuselection:`Help --> User Guide` to open this guide. On Windows,
 the application opens the bundled copy for offline use when it is available.
 Otherwise, it opens the online guide in your browser. Choose
-:menuselection:`Help --> About Stoner Image` to see the installed version.
+:menuselection:`Help --> About Stoner Image` to see the installed version
+and copyright. Open **MIT License** in that dialog to read the licence.
 
 .. _Packages workflow: https://github.com/gb119/stoner_image/actions/workflows/packages.yml
 .. _Stoner Image Conda package: https://anaconda.org/phygbu/stoner_image

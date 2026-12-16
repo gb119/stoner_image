@@ -83,10 +83,10 @@ that belong to the substrate.
    mass. For a manual outline, choose **Polygon** and click its vertices.
    Return to the first vertex or press **C** to close the outline and preview the
    available pixels inside it. Press **Esc** to cancel an open outline.
-4. The white lines mark the seed's intensities in the red, green, blue, and
-   greyscale histograms. The logarithmic count scale makes small peaks easier to
-   see. Drag either edge of a shaded range to change its limits. The cursor shows
-   whether the drag moves the whole band or resizes one edge.
+4. The red, green, blue and greyscale histograms share a logarithmic count axis.
+   Choose **R**, **G**, **B** or **K** to highlight that channel's band and show
+   its seed marker. The other bands stay visible as faint guides. The cursor
+   shows whether a drag moves the active band or resizes it.
    The amber overlay previews pixels satisfying all four ranges and connected to
    the seed through shared pixel edges, including matches beyond the ROI.
    Polygon previews use the outline alone, independently of colour and
@@ -104,6 +104,9 @@ Press **Home** to fit the image to the viewport, or **F** to fill holes fully
 enclosed by a trial selection. Before accepting a colour-matched trial, press
 `+` to dilate it or `-` to erode it by one pixel along shared edges. Changing a
 histogram range recalculates the preview from the seed and the new ranges.
+Use **Flood fill** to add the unselected space connected to a clicked pixel.
+Use **Brush** or **Eraser** to paint or remove pixels from the trial, and choose
+a circle in **Brush size** to set the diameter.
 
 ### Improve separation between film and substrate
 
@@ -119,6 +122,9 @@ the shared value or individual RGB transfer curves. Display adjustments recalcul
 the active colour-matching preview using its current ranges. **Reset display**
 clears the correction, sliders and curves. Accepted regions retain their
 selected pixels.
+During a live feed, focusing a display control pauses capture on the latest
+frame. Moving focus outside **Display adjustments** resumes the camera with
+the new settings.
 
 ### Read the measured area
 
@@ -182,6 +188,10 @@ To enable [Codacy coverage reporting][codacy], add the GitHub repository to Coda
 and store its project token as the GitHub Actions secret `CODACY_PROJECT_TOKEN`.
 The test workflow uploads coverage for pushes to `main` when the secret is set.
 
+## License
+
+Copyright © 2026 University of Leeds. Stoner Image is released under the [MIT License][license].
+
 [qt-multimedia]: https://doc.qt.io/qt-6/qtmultimedia-index.html
 [codacy]: https://docs.codacy.com/coverage-reporter/
 [docs-badge]: https://github.com/gb119/stoner_image/actions/workflows/docs.yml/badge.svg?branch=main
@@ -190,4 +200,5 @@ The test workflow uploads coverage for pushes to `main` when the secret is set.
 [pypi-package]: https://pypi.org/project/stoner-image/
 [conda-version-badge]: https://img.shields.io/conda/v/phygbu/stoner_image?label=conda
 [conda-package]: https://anaconda.org/phygbu/stoner_image
+[license]: https://github.com/gb119/stoner_image/blob/main/LICENSE
 [html-help-workshop]: https://community.chocolatey.org/packages/html-help-workshop/1.32.1

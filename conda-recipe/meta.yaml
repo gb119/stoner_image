@@ -35,7 +35,12 @@ test:
     - >-
       python -c "from importlib.resources import files;
       assert files('stoner_image').joinpath('help', 'stoner_image.chm').read_bytes().startswith(b'ITSF')"
+    - >-
+      python -c "from importlib.metadata import distribution;
+      assert '2026 University of Leeds' in distribution('stoner-image').read_text('licenses/LICENSE')"
 
 about:
   home: https://github.com/gb119/stoner_image
   summary: Measure thin-film area from microscope images and live camera captures.
+  license: MIT
+  license_file: LICENSE

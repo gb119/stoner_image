@@ -16,6 +16,9 @@ substrate or a synthetic image with a known area. When working on your own
 images, see :doc:`calibration`, :doc:`selecting_regions` and
 :doc:`display_adjustments`.
 
+Copyright © 2026 University of Leeds. Stoner Image is released under the
+:doc:`MIT License <license>`.
+
 .. toctree::
    :maxdepth: 2
    :caption: Getting started
@@ -38,3 +41,4 @@ images, see :doc:`calibration`, :doc:`selecting_regions` and
 
    troubleshooting
    shortcuts
+   license

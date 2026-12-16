@@ -94,6 +94,7 @@ class CameraFeed(QObject):
         self._sink = QVideoSink(self)
         self._last_frame = 0.0
         self._camera: QCamera | None = None
+        self._paused = False
 
     def devices(self) -> list[QCameraDevice]:
         """List the video inputs currently available to Qt.
@@ -120,12 +121,25 @@ class CameraFeed(QObject):
         self._session.setVideoSink(self._sink)
         self._camera.start()
 
+    def set_paused(self, paused: bool) -> None:
+        """Suspend or resume capture on the configured camera.
+
+        Args:
+            paused (bool):
+                Pause frame capture when true and resume when false.
+        """
+        if self._camera is not None and paused != self._paused:
+            self._paused = paused
+            self._last_frame = 0.0
+            self._camera.setActive(not paused)
+
     def stop(self) -> None:
         """Stop the active camera and release its capture connections."""
         camera = self._camera
         if camera is None:
             return
         self._camera = None
+        self._paused = False
         self._sink.videoFrameChanged.disconnect(self._on_frame)
         camera.errorOccurred.disconnect(self._camera_error)
         self._session.setVideoSink(None)
@@ -141,7 +155,7 @@ class CameraFeed(QObject):
     def _on_frame(self, frame: QVideoFrame) -> None:
         """Decode and emit the latest valid frame at the preview rate."""
         now = monotonic()
-        if self._camera is not None and frame.isValid() and now - self._last_frame >= 0.05:
+        if self._camera is not None and not self._paused and frame.isValid() and now - self._last_frame >= 0.05:
             image = frame.toImage()
             if not image.isNull():
                 self._last_frame = now

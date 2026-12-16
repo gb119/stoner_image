@@ -22,6 +22,13 @@ see its name. Press :kbd:`Home` to centre the image and fit it to the viewport.
      - Click around the film boundary. Click the first vertex again or press
        :kbd:`C` to preview the available pixels inside the outline. This tool
        selects by geometry alone. Press :kbd:`Esc` to cancel an open outline.
+   * - **Flood fill**
+     - Click an unselected pixel to add the connected space up to the image
+       edges or pixels in a trial, included region or excluded region.
+   * - **Brush**
+     - Drag to paint a new trial or add to the current trial.
+   * - **Eraser**
+     - Drag to remove pixels from the current trial.
 
 The amber overlay is the trial selection. For colour matching, every selected
 pixel must satisfy the red, green, blue and greyscale ranges and be connected
@@ -33,8 +40,10 @@ channel and picks an eligible seed near the centre of the sampled shape.
 Refine a colour match
 ---------------------
 
-* The marker on each histogram shows the seed intensity. Drag an edge of the
-  shaded band to change one limit, or drag inside the band to move both.
+* Red, green, blue and greyscale curves share the same axes. Choose **R**,
+  **G**, **B** or **K** to highlight that channel's band and show its seed marker.
+  The other bands stay visible behind it as faint guides. Drag an edge of the
+  active band to change one limit, or drag inside to move both.
   The cursor indicates whether the drag resizes or moves the band. The
   logarithmic count scale helps you spot small peaks.
 * Press :kbd:`F` or choose :menuselection:`Selection --> Fill holes` to add
@@ -44,6 +53,12 @@ Refine a colour match
   match from the seed.
 * If the film and the substrate have similar colours, see
   :doc:`display_adjustments` for a way to increase contrast before selecting.
+
+Choose a circle in **Brush size** for **Brush** and **Eraser**. Hover over an
+option to see its diameter in image pixels. The outline under the pointer
+shows the stroke's extent at the current zoom. To retouch a committed region,
+reopen it with **Point** first. Brush and eraser edits stay in place when you
+change a colour-matched trial's histogram bands.
 
 Commit or edit a region
 -----------------------

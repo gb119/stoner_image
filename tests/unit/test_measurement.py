@@ -222,8 +222,55 @@ def test_polygon_is_clipped_to_image_and_preserves_claimed_pixels():
     assert model.pixel_count == 8
 
 
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "--pdb"]))
+def test_flood_uses_trial_and_committed_regions_as_barriers():
+    """Fill connected unclaimed pixels of any colour up to all selection barriers."""
+    rgb = np.zeros((5, 7, 3), dtype=np.uint8)
+    rgb[0, 0] = 255
+    model = Measurement(rgb)
+    model.brush_preview((3, 0), (3, 4), diameter=1)
+    assert model.accept(excluded=True)
+    model.brush_preview((0, 2), (2, 2), diameter=1)
+    assert model.accept()
+    model.brush_preview((0, 1), (2, 1), diameter=1)
+    model.fill_preview()
+    assert model.draft.mask.sum() == 3
+
+    model.flood_preview((0, 0))
+    model.flood_preview((3, 0))
+    expected = np.zeros((5, 7), dtype=bool)
+    expected[:2, :3] = True
+    np.testing.assert_array_equal(model.draft.mask, expected)
+    assert model.accept()
+    assert model.pixel_count == 9
+
+    reopened = model.select((3, 0))
+    model.brush_preview((3, 0), (3, 0), diameter=1, erase=True)
+    edited = reopened.mask.copy()
+    model.flood_preview((3, 0))
+    np.testing.assert_array_equal(reopened.mask, edited)
+
+
+def test_brush_edits_survive_colour_matching_and_reopening():
+    """Reapply manual additions and removals when colour ranges change."""
+    rgb = np.full((6, 7, 3), 200, dtype=np.uint8)
+    rgb[:, :4] = 100
+    model = Measurement(rgb)
+    model.select((1, 1))
+    model.brush_preview((1, 2), (1, 2), diameter=3, erase=True)
+    model.brush_preview((4, 4), (6, 4), diameter=1)
+    expected = model.draft.mask.copy()
+    assert not expected[1:4, :3].any()
+    assert expected[4, 4:].all()
+    model.update_bounds(((95, 105),) * 4)
+    np.testing.assert_array_equal(model.draft.mask, expected)
+    assert model.accept()
+
+    model.select((3, 0))
+    model.brush_preview((1, 2), (1, 2), diameter=1)
+    model.draft = None
+    model.select((3, 0))
+    model.update_bounds(((99, 101),) * 4)
+    np.testing.assert_array_equal(model.draft.mask, expected)
 
 
 if __name__ == "__main__":

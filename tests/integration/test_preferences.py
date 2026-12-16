@@ -4,8 +4,8 @@ from unittest.mock import Mock
 
 import pytest
 from PyQt6.QtCore import QSettings, Qt
-from PyQt6.QtGui import QPalette
-from PyQt6.QtWidgets import QApplication, QDialogButtonBox
+from PyQt6.QtGui import QFont, QPalette
+from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QMenu
 
 from stoner_image import app
 from stoner_image.app import MainWindow
@@ -41,6 +41,7 @@ def test_font_size_is_saved_and_applied_at_startup(
 ):
     """Verify that an accepted font size takes effect at the next launch."""
     original_font = qapp.font()
+    original_menu_fonts = {name: qapp.font(name) for name in ("QMenuBar", "QMenu")}
     original_icon = qapp.windowIcon()
     new_size = 18 if original_font.pointSize() != 18 else 22
     dialog = open_preferences(qtbot, window)
@@ -60,6 +61,16 @@ def test_font_size_is_saved_and_applied_at_startup(
     monkeypatch.setattr(app, "CameraFeed", lambda _parent: camera_factory())
     monkeypatch.setattr(app, "QApplication", Mock(wraps=QApplication, return_value=qapp))
 
+    def construct_with_platform_menu_fonts(*, settings):
+        """Simulate a platform with separate defaults for menu typography."""
+        for name, original in original_menu_fonts.items():
+            font = QFont(original)
+            font.setPointSize(10)
+            qapp.setFont(font, name)
+        return MainWindow(settings=settings)
+
+    monkeypatch.setattr(app, "MainWindow", construct_with_platform_menu_fonts)
+
     def check_started_window():
         """Read the font from the window created by the normal entry point."""
         qapp.processEvents()
@@ -67,6 +78,13 @@ def test_font_size_is_saved_and_applied_at_startup(
         assert isinstance(started, MainWindow)
         managed_qt_widget(started)
         assert started.source_caption.font().pointSize() == new_size
+        menu_bar = started.menuBar()
+        assert menu_bar.font().pointSize() == new_size
+        menus = menu_bar.findChildren(QMenu)
+        assert menus and all(menu.font().pointSize() == new_size for menu in menus)
+        change_theme(qtbot, started, "dark")
+        assert menu_bar.font().pointSize() == new_size
+        assert all(menu.font().pointSize() == new_size for menu in menu_bar.findChildren(QMenu))
         assert {16, 32, 256} <= {size.width() for size in started.windowIcon().availableSizes()}
         started.close()
         return 0
@@ -76,6 +94,8 @@ def test_font_size_is_saved_and_applied_at_startup(
         assert app.main([]) == 0
     finally:
         qapp.setFont(original_font)
+        for name, font in original_menu_fonts.items():
+            qapp.setFont(font, name)
         qapp.setWindowIcon(original_icon)
 
 

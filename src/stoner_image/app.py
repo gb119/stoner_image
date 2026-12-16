@@ -3,22 +3,26 @@
 import argparse
 import os
 import sys
-from importlib.metadata import version
+from html import escape
+from importlib.metadata import distribution, version
 from pathlib import Path
 from time import monotonic
 
 import numpy as np
 from numpy.typing import NDArray
 
-from PyQt6.QtCore import QLibraryInfo, QSettings, Qt, QTimer, QUrl
+from PyQt6.QtCore import QLibraryInfo, QSettings, QSize, Qt, QTimer, QUrl
 from PyQt6.QtGui import QAction, QDesktopServices, QIcon, QImageReader, QKeySequence, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
+    QHBoxLayout,
     QLabel,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QScrollArea,
     QSplitter,
     QVBoxLayout,
@@ -34,7 +38,7 @@ from .appearance import (
     font_size_preference,
 )
 from .imaging import CameraFeed, image_to_rgb, rgb_to_image
-from .measurement import ROI, Draft, Measurement, Polygon, channel_histograms, greyscale
+from .measurement import ROI, Draft, Measurement, Pixel, Polygon, channel_histograms, greyscale
 from .panels import ControlsPanel, LinearCalibrationDialog, SourcePanel
 from .viewer import ChannelHistograms, ImageView
 
@@ -107,8 +111,10 @@ class MainWindow(QMainWindow):
         self._colour_correction: ColourCorrection | None = None
         self._path: Path | None = None
         self._live = False
+        self._live_paused = False
         self._last_histogram = 0.0
         self._settings = settings if settings is not None else QSettings(*SETTINGS_ID)
+        self._menu_font_size = font_size_preference(self._settings)
         self._platform_style = QApplication.style().objectName()
 
         self.sources = SourcePanel()
@@ -153,13 +159,14 @@ class MainWindow(QMainWindow):
 
     def _build_actions(self) -> None:
         """Create the menus, shortcuts and shared control actions."""
-        file_menu = self.menuBar().addMenu("&File")
+        menu_bar = self.menuBar()
+        file_menu = menu_bar.addMenu("&File")
         file_menu.addAction("&Open image…", QKeySequence.StandardKey.Open, self._open_dialog)
         self.save_action = file_menu.addAction("&Save image as PNG…", QKeySequence.StandardKey.Save, self._save_image)
         self.save_action.setEnabled(False)
         file_menu.addSeparator()
         file_menu.addAction("&Quit", QKeySequence.StandardKey.Quit, self.close)
-        edit = self.menuBar().addMenu("&Edit")
+        edit = menu_bar.addMenu("&Edit")
         self.copy_action = edit.addAction("&Copy Image", QKeySequence.StandardKey.Copy, self._copy_image)
         self.copy_action.setEnabled(False)
         self.copy_overlay_action = edit.addAction(
@@ -175,12 +182,12 @@ class MainWindow(QMainWindow):
             self._open_preferences,
         )
         self.preferences_action.setMenuRole(QAction.MenuRole.PreferencesRole)
-        view = self.menuBar().addMenu("&View")
+        view = menu_bar.addMenu("&View")
         view.addAction("&Fit image", QKeySequence("Home"), self.image.fit_image)
 
-        calibrate = self.menuBar().addMenu("&Calibrate")
+        calibrate = menu_bar.addMenu("&Calibrate")
         self.calibrate_action = calibrate.addAction("From &Linear Feature…", self._begin_calibration)
-        selection = self.menuBar().addMenu("&Selection")
+        selection = menu_bar.addMenu("&Selection")
         self.close_polygon_action = selection.addAction("Close &Polygon", QKeySequence("C"), self.image.close_polygon)
         self.fill_action = selection.addAction("&Fill holes", QKeySequence("F"), self._fill_preview)
         self.dilate_action = selection.addAction(
@@ -213,7 +220,7 @@ class MainWindow(QMainWindow):
         selection.insertAction(self.remove_action, self.accept_action)
         selection.insertAction(self.remove_action, self.exclude_action)
 
-        help_menu = self.menuBar().addMenu("&Help")
+        help_menu = menu_bar.addMenu("&Help")
         help_menu.addAction("&User Guide", QKeySequence.StandardKey.HelpContents, self._open_user_guide)
         about = help_menu.addAction("&About Stoner Image", self._show_about)
         about.setMenuRole(QAction.MenuRole.NoRole)
@@ -238,8 +245,49 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "User Guide", f"Could not open the User Guide. Visit {USER_GUIDE_URL}.")
 
     def _show_about(self) -> None:
-        """Show the installed application version."""
-        QMessageBox.about(self, "About Stoner Image", f"Stoner Image\nVersion {version('stoner-image')}")
+        """Show the installed version, copyright and licence."""
+        package = distribution("stoner-image")
+        licence = package.read_text("licenses/LICENSE")
+        if licence is None:
+            # Editable installs made before the licence was packaged can use the checkout.
+            checkout = Path(__file__).resolve().parents[2]
+            licence_path = checkout / "LICENSE"
+            if (checkout / "pyproject.toml").is_file() and licence_path.is_file():
+                licence = licence_path.read_text(encoding="utf-8")
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle("About Stoner Image")
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        identity = QLabel(f"<b>Stoner Image</b><br>Version {escape(package.version)}")
+        logo = QLabel()
+        logo.setAccessibleName("Stoner Image logo")
+        logo.setPixmap(QIcon(str(APP_ICON)).pixmap(QSize(48, 48), dialog.devicePixelRatioF()))
+        header = QHBoxLayout()
+        header.addWidget(identity, stretch=1, alignment=Qt.AlignmentFlag.AlignTop)
+        header.addWidget(logo, alignment=Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+        details = QLabel('Copyright © 2026 University of Leeds<br><a href="license">MIT License</a>')
+        details.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        licence_view = QPlainTextEdit()
+        licence_view.setReadOnly(True)
+        licence_view.setMinimumSize(420, 240)
+        licence_view.setPlainText(licence or "The MIT License file is missing from this installation.")
+        licence_view.hide()
+
+        def show_licence(_link: str) -> None:
+            """Reveal the selectable licence text without opening a browser."""
+            licence_view.show()
+            dialog.adjustSize()
+
+        details.linkActivated.connect(show_licence)
+        close = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        close.rejected.connect(dialog.reject)
+        layout = QVBoxLayout(dialog)
+        layout.addLayout(header)
+        layout.addSpacing(8)
+        layout.addWidget(details)
+        layout.addWidget(licence_view)
+        layout.addWidget(close)
+        dialog.open()
 
     def _open_preferences(self) -> None:
         """Open the appearance dialog with the current preferences."""
@@ -266,6 +314,12 @@ class MainWindow(QMainWindow):
             QApplication.setStyle(style)
         palette = QPalette() if mode == "system" else application_palette(mode == "dark")
         QApplication.setPalette(palette)
+        if self._menu_font_size:
+            # Switching styles can restore the platform's separate menu fonts.
+            for menu_class in ("QMenuBar", "QMenu"):
+                font = QApplication.font(menu_class)
+                font.setPointSize(self._menu_font_size)
+                QApplication.setFont(font, menu_class)
         self._update_plot_colors()
 
     def _update_plot_colors(self) -> None:
@@ -280,6 +334,7 @@ class MainWindow(QMainWindow):
     def _connect_controls(self) -> None:
         """Connect source, selection, display and calibration signals."""
         QApplication.clipboard().dataChanged.connect(self._update_paste_action)
+        QApplication.instance().focusChanged.connect(self._display_focus_changed)
         self._update_paste_action()
         self.sources.image_chosen.connect(self.open_image)
         self.sources.live_requested.connect(self._start_live)
@@ -290,10 +345,14 @@ class MainWindow(QMainWindow):
         self.image.pixel_clicked.connect(self._select_pixel)
         self.image.roi_selected.connect(self._select_roi)
         self.image.polygon_selected.connect(self._select_polygon)
+        self.image.flood_selected.connect(self._flood_selection)
+        self.image.brush_stroke.connect(self._paint_selection)
         self.image.polygon_drawing_changed.connect(self._sync_preview)
         self.image.calibration_anchor_set.connect(self._prompt_calibration_endpoint)
         self.image.calibration_line_measured.connect(self._enter_calibration_length)
         self.controls.selection_tool.changed.connect(self._update_selection_tool)
+        self.controls.brush_diameter.currentIndexChanged.connect(self._update_brush_outline)
+        self._update_brush_outline()
         self.controls.display_changed.connect(self._render_image)
         self.controls.auto_colour_button.clicked.connect(self._auto_correct_colour)
         self.controls.reset_display_button.clicked.connect(self._reset_display)
@@ -393,7 +452,7 @@ class MainWindow(QMainWindow):
 
     def _show_live_frame(self, rgb: NDArray[np.uint8]) -> None:
         """Render an incoming frame while live capture is active."""
-        if not self._live:
+        if not self._live or self._live_paused:
             return
         fit = self._frame is None or rgb.shape != self._frame.shape
         self._frame = rgb
@@ -402,6 +461,19 @@ class MainWindow(QMainWindow):
             self.sources.capture.setEnabled(True)
             self.copy_action.setEnabled(True)
             self.statusBar().showMessage("Capture a frame to begin measuring.")
+            self._display_focus_changed(None, QApplication.focusWidget())
+
+    def _display_focus_changed(self, _previous: QWidget | None, focused: QWidget | None) -> None:
+        """Hold the latest live frame while focus is within the display controls."""
+        if not self._live or self._frame is None:
+            return
+        paused = focused is not None and self.controls.display_adjustments.isAncestorOf(focused)
+        if paused == self._live_paused:
+            return
+        self._live_paused = paused
+        message = "Live preview paused while adjusting display." if paused else "Capture a frame to begin measuring."
+        self.statusBar().showMessage(message)
+        self.camera.set_paused(paused)
 
     def _capture(self) -> None:
         """Freeze the current camera frame for measurement."""
@@ -422,6 +494,7 @@ class MainWindow(QMainWindow):
     def _stop_live(self) -> None:
         """Stop the camera and disable capture."""
         self._live = False
+        self._live_paused = False
         self.camera.stop()
         self.sources.capture.setEnabled(False)
 
@@ -609,6 +682,23 @@ class MainWindow(QMainWindow):
             self._preview_timer.stop()
             self._refresh_selection()
 
+    def _flood_selection(self, start: Pixel) -> None:
+        """Fill the unclaimed pixels connected to the clicked position."""
+        if model := self.measurement:
+            self._preview_timer.stop()
+            model.update_bounds(self.histograms.bounds())
+            model.flood_preview(start)
+            self._sync_preview()
+
+    def _paint_selection(self, first: Pixel, last: Pixel, erase: bool) -> None:
+        """Paint or erase a segment in the current trial before acceptance."""
+        if model := self.measurement:
+            if self._preview_timer.isActive():
+                self._preview_timer.stop()
+                model.update_bounds(self.histograms.bounds())
+            model.brush_preview(first, last, self.controls.brush_diameter.currentData(), erase=erase)
+            self._sync_preview()
+
     def _queue_preview(self) -> None:
         """Coalesce consecutive histogram changes into one preview update."""
         if not self._preview_timer.isActive():
@@ -638,6 +728,10 @@ class MainWindow(QMainWindow):
         self.image.set_selection_tool(self.controls.selection_tool.current_tool if enabled else None)
         self._sync_preview()
 
+    def _update_brush_outline(self) -> None:
+        """Use the selected diameter for the on-image brush outline."""
+        self.image.set_brush_diameter(self.controls.brush_diameter.currentData())
+
     def _sync_preview(self) -> None:
         """Synchronise preview text, action availability and overlays."""
         model = self.measurement
@@ -650,7 +744,7 @@ class MainWindow(QMainWindow):
         can_morph = can_modify_preview and draft is not None and draft.seed is not None
         self.close_polygon_action.setEnabled(self.image.can_close_polygon)
         self.calibrate_action.setEnabled(model is not None and not drawing_line)
-        self.controls.selection_tool.setEnabled(model is not None and not drawing_line)
+        self.controls.set_selection_enabled(model is not None and not drawing_line)
         self.controls.auto_colour_button.setEnabled(idle and count > 1)
         self.accept_action.setEnabled(can_modify_preview)
         self.exclude_action.setEnabled(can_modify_preview)
@@ -665,10 +759,13 @@ class MainWindow(QMainWindow):
 
     def _preview_text(self, draft: Draft | None, count: int) -> str:
         """Describe the current preview or how to start one."""
+        tool = self.controls.selection_tool.current_tool
         if self.image.drawing_polygon:
             return "Click vertices. Close with C or click the first vertex."
         if draft is not None:
-            if draft.polygon is not None:
+            if tool == "eraser":
+                hint = "Drag to erase pixels from the trial."
+            elif draft.seed is None:
                 hint = "Press Enter to include or Shift+Enter to exclude."
             elif count:
                 hint = "Drag the histogram edges to adjust the match."
@@ -678,11 +775,15 @@ class MainWindow(QMainWindow):
         if self._live:
             return "Capture a frame to measure."
         if self.measurement is not None:
-            tool = self.controls.selection_tool.current_tool
-            if tool == "polygon":
-                return "Click along the outline to draw a polygon."
-            if tool is not None:
-                return "Drag over a representative patch of film."
+            prompts = {
+                "polygon": "Click along the outline to draw a polygon.",
+                "flood": "Click an unselected pixel to fill the connected space.",
+                "brush": "Drag over the image to paint a trial selection.",
+                "eraser": "Start a trial selection, then drag to erase pixels.",
+                "rectangle": "Drag over a representative patch of film.",
+                "ellipse": "Drag over a representative patch of film.",
+            }
+            return prompts.get(tool, "Select a film pixel to begin.")
         return "Select a film pixel to begin."
 
     def _morph_preview(self, *, dilate: bool) -> None:

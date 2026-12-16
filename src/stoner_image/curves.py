@@ -6,8 +6,9 @@ import numpy as np
 from numpy.typing import NDArray
 
 import pyqtgraph as pg
-from PyQt6.QtCore import QLineF, QPointF, Qt, pyqtSignal
+from PyQt6.QtCore import QLineF, QPointF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QMouseEvent
+from PyQt6.QtWidgets import QSizePolicy
 
 from .adjustments import curve_values
 
@@ -32,7 +33,10 @@ class CurvePlot(pg.GraphicsLayoutWidget):
         super().__init__()
         self.setAccessibleName("Transfer curve")
         self.setToolTip("Click to add a control point, drag to adjust it, or right-click to remove it.")
-        self.setFixedHeight(170)
+        policy = QSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Preferred)
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._points = [list(IDENTITY) for _ in range(4)]
         self._channel = 0
         self._drag_index: int | None = None
@@ -52,6 +56,28 @@ class CurvePlot(pg.GraphicsLayoutWidget):
         self._plot.addItem(self._handles)
         self.set_dark_mode(False)
         self._redraw()
+
+    def sizeHint(self) -> QSize:
+        """Suggest a square layout when the available width is unknown.
+
+        Returns:
+            (QSize):
+                The preferred initial width and height.
+        """
+        return QSize(260, 260)
+
+    def heightForWidth(self, width: int) -> int:
+        """Request the same height as the width available in the tab.
+
+        Args:
+            width (int):
+                Width allocated to the curve editor in logical pixels.
+
+        Returns:
+            (int):
+                The preferred height of the editor in logical pixels.
+        """
+        return width
 
     def set_channel(self, channel: int) -> None:
         """Show the chosen curve in the editor.
@@ -150,6 +176,8 @@ class CurvePlot(pg.GraphicsLayoutWidget):
             super().mousePressEvent(event)
             return
 
+        if event.button() in (Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton):
+            self.setFocus(Qt.FocusReason.MouseFocusReason)
         points = self._points[self._channel]
         index = self._point_index(event.position())
         if event.button() == Qt.MouseButton.RightButton:

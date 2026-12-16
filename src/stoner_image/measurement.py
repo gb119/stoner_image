@@ -167,6 +167,8 @@ class Region:
             Whether the region is excluded from the area total.
         polygon (Polygon | None):
             Outline for a manually drawn region.
+        retouch (NDArray[np.int8] | None):
+            Pixels manually added (1) or removed (-1) from a colour match.
 
     Attributes:
         seed (Pixel | None):
@@ -179,6 +181,8 @@ class Region:
             Whether owned pixels are omitted from the measured area.
         polygon (Polygon | None):
             Original outline of a polygon selection.
+        retouch (NDArray[np.int8] | None):
+            Stored manual additions and removals to the colour match.
     """
 
     seed: Pixel | None
@@ -186,6 +190,7 @@ class Region:
     count: int
     excluded: bool = False
     polygon: Polygon | None = None
+    retouch: NDArray[np.int8] | None = None
 
 
 @dataclass(slots=True)
@@ -207,6 +212,8 @@ class Draft:
             Histograms of the sampled pixels, if available.
         polygon (Polygon | None):
             Outline used for a polygon trial.
+        retouch (NDArray[np.int8] | None):
+            Manual additions and removals to restore after a colour match.
 
     Attributes:
         seed (Pixel | None):
@@ -223,6 +230,8 @@ class Draft:
             Current histogram counts for the sampling region.
         polygon (Polygon | None):
             Outline for a geometry-only trial.
+        retouch (NDArray[np.int8] | None):
+            Manual edits to the current colour match.
     """
 
     seed: Pixel | None
@@ -232,6 +241,7 @@ class Draft:
     roi: ROI | None = None
     sample_counts: HistogramCounts | None = None
     polygon: Polygon | None = None
+    retouch: NDArray[np.int8] | None = None
 
 
 def greyscale(rgb: NDArray[np.uint8]) -> NDArray[np.uint8]:
@@ -431,6 +441,7 @@ class Measurement:
                 self.owners == region_id,
                 region_id,
                 polygon=region.polygon,
+                retouch=region.retouch.copy() if region.retouch is not None else None,
             )
         else:
             red, green, blue, _ = self.values_at(seed)
@@ -526,6 +537,83 @@ class Measurement:
         self.draft = Draft(None, None, mask, polygon=polygon)
         return self.draft
 
+    def flood_preview(self, start: Pixel) -> None:
+        """Add the connected space bounded by selected pixels and image edges.
+
+        Args:
+            start (Pixel):
+                Column and row of an unselected pixel in the space to fill.
+        """
+        draft = self.draft
+        available = self.owners == 0
+        if draft is not None:
+            available &= ~draft.mask
+        x, y = start
+        height, width = available.shape
+        if not (0 <= x < width and 0 <= y < height and available[y, x]):
+            return
+        seed = np.zeros_like(available)
+        seed[y, x] = True
+        filled = ndimage.binary_propagation(seed, mask=available)
+        if draft is None:
+            self.draft = Draft(None, None, filled)
+        else:
+            self._edit_preview(draft, np.s_[:, :], filled, erase=False)
+
+    def brush_preview(self, start: Pixel, end: Pixel, diameter: int, *, erase: bool = False) -> None:
+        """Paint or erase along a stroke with a circular brush in image coordinates.
+
+        Args:
+            start (Pixel):
+                Column and row at the start of the stroke segment.
+            end (Pixel):
+                Column and row at the end of the stroke segment.
+            diameter (int):
+                Brush diameter in image pixels.
+
+        Keyword Parameters:
+            erase (bool):
+                Remove pixels from the trial instead of adding them.
+        """
+        draft = self.draft
+        if diameter < 1 or (erase and draft is None):
+            return
+        radius = diameter / 2
+        x, y = start
+        end_x, end_y = end
+        height, width = self.owners.shape
+        left, right = max(0, ceil(min(x, end_x) - radius)), min(width, floor(max(x, end_x) + radius) + 1)
+        top, bottom = max(0, ceil(min(y, end_y) - radius)), min(height, floor(max(y, end_y) + radius) + 1)
+        if left >= right or top >= bottom:
+            return
+        area = np.s_[top:bottom, left:right]
+        oy, ox = np.ogrid[top - y : bottom - y, left - x : right - x]
+        dx, dy = end_x - x, end_y - y
+        fraction = np.clip((ox * dx + oy * dy) / max(dx**2 + dy**2, 1), 0, 1)
+        stroke = (ox - fraction * dx) ** 2 + (oy - fraction * dy) ** 2 <= radius**2
+        owners = self.owners[area]
+        available = owners == 0
+        if draft is not None and draft.region_id:
+            available |= owners == draft.region_id
+        stroke &= available
+        if erase and draft is not None:
+            stroke &= draft.mask[area]
+        if not stroke.any():
+            return
+        if draft is None:
+            draft = self.draft = Draft(None, None, np.zeros_like(self.owners, dtype=bool))
+        self._edit_preview(draft, area, stroke, erase=erase)
+
+    def _edit_preview(
+        self, draft: Draft, area: tuple[slice, slice], pixels: NDArray[np.bool_], *, erase: bool
+    ) -> None:
+        """Apply a local edit and preserve it when a colour match is recalculated."""
+        draft.mask[area][pixels] = not erase
+        if draft.seed is not None:
+            if draft.retouch is None:
+                draft.retouch = np.zeros_like(self.owners, dtype=np.int8)
+            draft.retouch[area][pixels] = -1 if erase else 1
+
     def update_bounds(self, bounds: Bounds) -> None:
         """Preview the four-connected seed component within all channel ranges.
 
@@ -546,11 +634,11 @@ class Measurement:
 
         x, y = draft.seed
         seed = np.zeros_like(eligible)
-        if eligible[y, x]:
-            seed[y, x] = True
-            draft.mask = ndimage.binary_propagation(seed, mask=eligible)
-        else:
-            draft.mask = seed
+        seed[y, x] = eligible[y, x]
+        draft.mask = ndimage.binary_propagation(seed, mask=eligible) if seed[y, x] else seed
+        if draft.retouch is not None:
+            draft.mask |= (draft.retouch == 1) & self._available_pixels(draft.region_id)
+            draft.mask &= draft.retouch != -1
 
     def morph_preview(self, *, dilate: bool) -> None:
         """Grow or shrink the trial by one step along shared pixel edges.
@@ -621,7 +709,9 @@ class Measurement:
         else:
             self._next_id += 1
         self.owners[draft.mask] = region_id
-        self.regions[region_id] = Region(draft.seed, draft.bounds, count, excluded=excluded, polygon=draft.polygon)
+        self.regions[region_id] = Region(
+            draft.seed, draft.bounds, count, excluded=excluded, polygon=draft.polygon, retouch=draft.retouch
+        )
         self.draft = None
         return True
 

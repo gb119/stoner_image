@@ -87,6 +87,15 @@ class FakeCamera(QObject):
         """Record that capture has stopped."""
         self.running = False
 
+    def set_paused(self, paused: bool) -> None:
+        """Record whether active capture is paused.
+
+        Args:
+            paused (bool):
+                Whether the test feed should stop delivering frames.
+        """
+        self.running = not paused
+
 
 @pytest.fixture
 def camera_factory() -> type[FakeCamera]:
