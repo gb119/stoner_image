@@ -11,6 +11,11 @@ Included pixels are fully opaque, excluded pixels are 90% transparent, and
 unselected pixels are 75% transparent. PNG stores the closest 8-bit alpha
 values of 255, 26 and 64 respectively.
 
+:doc:`Dimensions and scale bars <annotations>` are drawn onto the saved PNG at
+source resolution. The annotation marks replace the RGB pixels they cover and
+set their alpha to 255, including over excluded or unselected regions. The area
+metadata still counts the underlying selected pixels.
+
 PNG text metadata records the included pixel count under ``SelectedPixels``.
 For a calibrated image, ``LengthUnit`` gives the selected unit symbol,
 ``ScalePxPerUnit`` gives the scale in pixels per unit, and ``SelectedArea``
@@ -25,4 +30,4 @@ also stored under ``ScalePxPerCm`` and ``SelectedAreaCm2``.
 * :menuselection:`Edit --> Paste Image` opens a clipboard image as a new
   measurement source and resets display adjustments for that image.
 
-Editable region boundaries and the active calibration are session state.
+Editable region boundaries, annotations and the active calibration are session state.

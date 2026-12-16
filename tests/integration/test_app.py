@@ -381,9 +381,21 @@ def test_histogram_channel_buttons_switch_controls_on_a_shared_plot(qtbot, windo
     histogram = window.histograms
     readout = histogram._range_readout
     assert not readout.isVisible()
+    QApplication.processEvents()
+    image_size = window.image.size()
+    image_range = window.image._view.viewRange()
+    plot_size = histogram._plots.size()
     click_pixel(qtbot, window, 2, 2)
+    QApplication.processEvents()
     assert readout.isVisible()
-    assert "R 68–92 (25 levels)" in readout.text().replace("\u00a0", " ")
+    assert "R 68–92 (25 levels)" in readout.toPlainText().replace("\u00a0", " ")
+    plot_area = histogram._plot.getViewBox().sceneBoundingRect()
+    readout_area = readout.sceneBoundingRect()
+    assert plot_area.contains(readout_area)
+    assert plot_area.bottom() - readout_area.bottom() < 8
+    assert window.image.size() == image_size
+    assert window.image._view.viewRange() == image_range
+    assert histogram._plots.size() == plot_size
     assert histogram._plot.listDataItems() == histogram._curves
 
     red, _, _, grey = histogram._ranges
@@ -397,7 +409,7 @@ def test_histogram_channel_buttons_switch_controls_on_a_shared_plot(qtbot, windo
     assert grey.zValue() > red.zValue()
     assert grey.brush.color().alpha() > red.brush.color().alpha()
     grey.setRegion((110, 130))
-    assert "K 110–130 (21 levels)" in readout.text().replace("\u00a0", " ")
+    assert "K 110–130 (21 levels)" in readout.toPlainText().replace("\u00a0", " ")
     qtbot.waitUntil(lambda: window.measurement.draft.bounds[3] == (110, 130))
     assert window.measurement.draft.bounds[0] == (68, 92)
     assert all(curve.isVisible() for curve in histogram._curves)
@@ -425,7 +437,11 @@ def test_histogram_channel_buttons_switch_controls_on_a_shared_plot(qtbot, windo
     qtbot.mouseClick(histogram._channel_buttons.button(0), Qt.MouseButton.LeftButton)
     assert red.movable and histogram._markers[0].isVisible()
     window.cancel_action.trigger()
+    QApplication.processEvents()
     assert not readout.isVisible()
+    assert window.image.size() == image_size
+    assert window.image._view.viewRange() == image_range
+    assert histogram._plots.size() == plot_size
 
 
 def test_histogram_ctrl_arrows_edit_active_or_all_channels(qtbot, window):
@@ -444,9 +460,9 @@ def test_histogram_ctrl_arrows_edit_active_or_all_channels(qtbot, window):
         assert window.measurement.draft.mask.sum() == pixels
 
     apply_key(Qt.Key.Key_Up, ((87, 113), *original[1:]), 2)
-    assert "R 87–113 (27 levels)" in histogram._range_readout.text().replace("\u00a0", " ")
+    assert "R 87–113 (27 levels)" in histogram._range_readout.toPlainText().replace("\u00a0", " ")
     apply_key(Qt.Key.Key_Right, ((88, 114), *original[1:]), 2)
-    assert "R 88–114 (27 levels)" in histogram._range_readout.text().replace("\u00a0", " ")
+    assert "R 88–114 (27 levels)" in histogram._range_readout.toPlainText().replace("\u00a0", " ")
     apply_key(Qt.Key.Key_Left, ((87, 113), *original[1:]), 2)
     apply_key(Qt.Key.Key_Down, original, 1)
 
@@ -454,7 +470,7 @@ def test_histogram_ctrl_arrows_edit_active_or_all_channels(qtbot, window):
     qtbot.mouseClick(red_button, Qt.MouseButton.LeftButton)
     apply_key(Qt.Key.Key_Up, ((87, 113),) * 3 + ((0, 255),), 3)
     apply_key(Qt.Key.Key_Down, ((88, 112),) * 3 + ((1, 254),), 1)
-    assert "K 1–254 (254 levels)" in histogram._range_readout.text().replace("\u00a0", " ")
+    assert "K 1–254 (254 levels)" in histogram._range_readout.toPlainText().replace("\u00a0", " ")
     apply_key(Qt.Key.Key_Left, ((87, 111),) * 3 + ((0, 253),), 1)
     apply_key(Qt.Key.Key_Right, ((88, 112),) * 3 + ((1, 254),), 1)
 
@@ -462,7 +478,7 @@ def test_histogram_ctrl_arrows_edit_active_or_all_channels(qtbot, window):
         band.setRegion(limits)
     apply_key(Qt.Key.Key_Right, ((1, 2), (254, 255), (0, 255), (101, 101)), 0)
     apply_key(Qt.Key.Key_Down, ((1, 1), (254, 254), (1, 254), (101, 101)), 0)
-    assert "G 254–254 (1 level)" in histogram._range_readout.text().replace("\u00a0", " ")
+    assert "G 254–254 (1 level)" in histogram._range_readout.toPlainText().replace("\u00a0", " ")
     apply_key(Qt.Key.Key_Left, ((0, 0), (253, 253), (0, 253), (100, 100)), 0)
 
 

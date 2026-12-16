@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 
 import pyqtgraph as pg
 from PyQt6.QtCore import QEvent, QLineF, QPointF, QRectF, QSignalBlocker, Qt, pyqtSignal
-from PyQt6.QtGui import QMouseEvent, QPainterPath, QPolygonF
+from PyQt6.QtGui import QColor, QKeyEvent, QMouseEvent, QPainterPath, QPolygonF
 from PyQt6.QtWidgets import (
     QButtonGroup,
     QGraphicsEllipseItem,
@@ -26,6 +26,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from .annotations import AnnotationLayer, Dimension, ScaleBar
+from .appearance import DEFAULT_IMAGE_COLOURS
 from .measurement import (
     ROI,
     Bounds,
@@ -64,6 +66,20 @@ class ImageView(pg.GraphicsLayoutWidget):
             Emits the distance between calibration endpoints in image pixels.
         calibrating (bool):
             Whether the two-point calibration tool is active.
+        annotation_anchor_set (pyqtSignal):
+            Emitted when the first dimension endpoint is chosen.
+        dimension_endpoints_set (pyqtSignal):
+            Emitted when both endpoints are fixed and the offset can be chosen.
+        annotation_placed (pyqtSignal):
+            Emitted when a dimension or scale bar is committed.
+        annotation_removed (pyqtSignal):
+            Emitted when the removal tool deletes an annotation.
+        annotation_active (bool):
+            Whether an annotation tool is waiting for placement or removal.
+        removing_annotation (bool):
+            Whether the next image click will remove the nearest annotation.
+        annotation_layer (AnnotationLayer):
+            Committed annotations and their placement preview.
         drawing_polygon (bool):
             Whether the polygon has at least one entered vertex.
         can_close_polygon (bool):
@@ -78,12 +94,18 @@ class ImageView(pg.GraphicsLayoutWidget):
     polygon_drawing_changed = pyqtSignal()
     calibration_anchor_set = pyqtSignal()
     calibration_line_measured = pyqtSignal(float)
+    annotation_anchor_set = pyqtSignal()
+    dimension_endpoints_set = pyqtSignal()
+    annotation_placed = pyqtSignal()
+    annotation_removed = pyqtSignal()
 
     def __init__(self) -> None:
         super().__init__()
         self._view = self.addViewBox(lockAspect=True, invertY=True, enableMenu=False)
         self._image = pg.ImageItem(axisOrder="row-major")
         self._overlay = pg.ImageItem(axisOrder="row-major")
+        self.annotation_layer = AnnotationLayer()
+        self.set_image_colours(DEFAULT_IMAGE_COLOURS)
         self._brush_border = QGraphicsEllipseItem()
         self._brush_outline = QGraphicsEllipseItem(self._brush_border)
         for item, colour, width in ((self._brush_border, "#141820", 3), (self._brush_outline, "white", 1)):
@@ -101,8 +123,11 @@ class ImageView(pg.GraphicsLayoutWidget):
         self._draft_roi: ROI | Polygon | None = None
         self._polygon_vertices: list[ImagePoint] = []
         self._polygon_start_marker = pg.ScatterPlotItem(size=8, brush="#65dcff")
-        self._calibrating = False
-        self._calibration_start: QPointF | None = None
+        self._line_tool: Literal["calibration", "dimension"] | None = None
+        self._line_start: QPointF | None = None
+        self._pending_dimension: Dimension | None = None
+        self._scale_bar: tuple[float, int, bool] | None = None
+        self._removing_annotation = False
         self._calibration_line = QGraphicsLineItem()
         self._calibration_line.setPen(pg.mkPen("#ff71d4", width=2, cosmetic=True))
         self._calibration_line.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
@@ -110,6 +135,7 @@ class ImageView(pg.GraphicsLayoutWidget):
         self._seed = pg.ScatterPlotItem(symbol="+", size=17, pen=pg.mkPen("white", width=2), brush=None)
         self._view.addItem(self._image)
         self._view.addItem(self._overlay)
+        self._view.addItem(self.annotation_layer, ignoreBounds=True)
         self._view.addItem(self._roi_outline, ignoreBounds=True)
         self._view.addItem(self._polygon_start_marker, ignoreBounds=True)
         self._view.addItem(self._seed, ignoreBounds=True)
@@ -138,6 +164,7 @@ class ImageView(pg.GraphicsLayoutWidget):
                 Fit the whole image to the view after displaying it.
         """
         self._image.setImage(rgb, autoLevels=False, levels=None)
+        self.annotation_layer.set_extent(rgb.shape[1], rgb.shape[0])
         if fit:
             self.fit_image()
 
@@ -152,9 +179,26 @@ class ImageView(pg.GraphicsLayoutWidget):
         self._stroke_last = None
         self._brush_border.hide()
         self.cancel_polygon()
+        self.end_annotation()
         self.end_calibration()
+        self.annotation_layer.annotations.clear()
+        self.annotation_layer.set_extent(0, 0)
         self._image.clear()
         self.show_regions(None)
+
+    def set_image_colours(self, colours: dict[str, str]) -> None:
+        """Set the annotation colour and the RGB values used for selection masks.
+
+        Args:
+            colours (dict[str, str]):
+                Opaque colour names keyed by their image overlay role.
+        """
+        self._selection_colours = {
+            role: (*QColor(colours[role]).getRgb()[:3], alpha)
+            for role, alpha in (("trial", 155), ("accepted", 115), ("excluded", 145))
+        }
+        self.annotation_layer.colour = QColor(colours["annotation"])
+        self.annotation_layer.update()
 
     def displayed_pixels(self, *, with_selection: bool = False) -> NDArray[np.uint8] | None:
         """Return the displayed RGB raster.
@@ -195,10 +239,10 @@ class ImageView(pg.GraphicsLayoutWidget):
         colours = np.zeros((max(measurement.regions, default=0) + 1, 4), dtype=np.uint8)
         for region_id, region in measurement.regions.items():
             if region_id != editing_id:
-                colours[region_id] = (180, 128, 245, 145) if region.excluded else (33, 219, 169, 115)
+                colours[region_id] = self._selection_colours["excluded" if region.excluded else "accepted"]
         overlay = colours[measurement.owners]
         if draft is not None:
-            overlay[draft.mask] = (255, 184, 60, 155)
+            overlay[draft.mask] = self._selection_colours["trial"]
             if draft.seed is not None:
                 x, y = draft.seed
                 self._seed.setData([x + 0.5], [y + 0.5])
@@ -229,7 +273,27 @@ class ImageView(pg.GraphicsLayoutWidget):
             (bool):
                 Whether the view is waiting for calibration endpoints.
         """
-        return self._calibrating
+        return self._line_tool == "calibration"
+
+    @property
+    def annotation_active(self) -> bool:
+        """Report whether an annotation tool currently owns image clicks.
+
+        Returns:
+            (bool):
+                Whether an annotation tool currently owns image clicks.
+        """
+        return self._line_tool == "dimension" or self._scale_bar is not None or self.removing_annotation
+
+    @property
+    def removing_annotation(self) -> bool:
+        """Report whether the removal tool is waiting for an image click.
+
+        Returns:
+            (bool):
+                Whether removal is active.
+        """
+        return self._removing_annotation
 
     def set_brush_diameter(self, diameter: int) -> None:
         """Set the pointer outline to the brush diameter in source image units.
@@ -245,8 +309,37 @@ class ImageView(pg.GraphicsLayoutWidget):
 
     def begin_calibration(self) -> None:
         """Arm the two-click line tool while preserving the selection preview."""
-        self._calibrating = True
-        self._calibration_start = None
+        self._line_tool = "calibration"
+        self._prepare_placement()
+
+    def begin_dimension(self) -> None:
+        """Wait for the measured endpoints and placement of a dimension line."""
+        self._line_tool = "dimension"
+        self._prepare_placement()
+
+    def begin_remove_annotation(self) -> None:
+        """Wait for a click to remove the closest committed annotation."""
+        self._removing_annotation = True
+        self._prepare_placement()
+
+    def begin_scale_bar(self, width: float, thickness: int, show_length: bool) -> None:
+        """Wait for placement of a horizontal scale bar.
+
+        Args:
+            width (float):
+                Calibrated length in image pixels.
+            thickness (int):
+                Vertical thickness in image pixels.
+            show_length (bool):
+                Whether to label the bar with its calibrated length.
+        """
+        self._scale_bar = (width, thickness, show_length)
+        self._prepare_placement()
+
+    def _prepare_placement(self) -> None:
+        """Reset the selection gesture and show the placement cursor."""
+        self._line_start = None
+        self._pending_dimension = None
         self._calibration_line.hide()
         self._roi_start = None
         self._stroke_last = None
@@ -257,14 +350,31 @@ class ImageView(pg.GraphicsLayoutWidget):
 
     def end_calibration(self) -> None:
         """Disarm calibration and hide the line preview."""
-        self._calibrating = False
-        self._calibration_start = None
+        self._line_tool = None
+        self._line_start = None
         self._calibration_line.hide()
         self._update_tool_cursor()
 
+    def end_annotation(self) -> None:
+        """Cancel the annotation in progress and resume the selection tool."""
+        if self._line_tool == "dimension":
+            self._line_tool = None
+            self._line_start = None
+        self._pending_dimension = None
+        self._scale_bar = None
+        self._removing_annotation = False
+        self.annotation_layer.set_preview(None)
+        self._update_tool_cursor()
+
+    def remove_last_annotation(self) -> None:
+        """Remove the most recently placed annotation, if any."""
+        if self.annotation_layer.annotations:
+            self.annotation_layer.annotations.pop()
+            self.annotation_layer.update()
+
     def _update_tool_cursor(self) -> None:
         """Set the cursor to suit the current selection or calibration tool."""
-        if self._calibrating or self._tool is not None:
+        if self.calibrating or self.annotation_active or self._tool is not None:
             self.viewport().setCursor(Qt.CursorShape.CrossCursor)
         else:
             self.viewport().unsetCursor()
@@ -277,7 +387,7 @@ class ImageView(pg.GraphicsLayoutWidget):
                 Qt mouse press event in view coordinates.
         """
         if (
-            not self._calibrating
+            not (self.calibrating or self.annotation_active)
             and self._tool in ("rectangle", "ellipse", "brush", "eraser")
             and event.button() == Qt.MouseButton.LeftButton
         ):
@@ -297,7 +407,7 @@ class ImageView(pg.GraphicsLayoutWidget):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
-        """Update the stroke, outline or calibration line during pointer movement.
+        """Update the stroke, outline or line preview during pointer movement.
 
         Args:
             event (QMouseEvent):
@@ -309,11 +419,20 @@ class ImageView(pg.GraphicsLayoutWidget):
             self._extend_stroke(event)
             event.accept()
             return
-        if self._calibration_start is not None:
+        if self._line_start is not None or self._scale_bar is not None or self._pending_dimension is not None:
             scene_pos = self.mapToScene(event.position().toPoint())
+            inside = self._view.sceneBoundingRect().contains(scene_pos) and self._pixel_at(scene_pos) is not None
             point = self._image.mapFromScene(scene_pos)
-            if self._image.boundingRect().contains(point):
-                self._calibration_line.setLine(QLineF(self._calibration_start, point))
+            if self._scale_bar is not None:
+                self.annotation_layer.set_preview(self._bar_at(point) if inside else None)
+            elif self._pending_dimension is not None:
+                self.annotation_layer.set_preview(self._pending_dimension.at_cursor(point) if inside else None)
+            else:
+                line = QLineF(self._line_start, point)
+                if self.calibrating and inside:
+                    self._calibration_line.setLine(line)
+                elif self.annotation_active:
+                    self.annotation_layer.set_preview(Dimension(line) if inside and not line.isNull() else None)
         if self._roi_start is not None:
             self._draw_roi(self._roi_at(event))
             event.accept()
@@ -322,6 +441,23 @@ class ImageView(pg.GraphicsLayoutWidget):
             scene_pos = self.mapToScene(event.position().toPoint())
             self._draw_polygon_preview(scene_pos)
         super().mouseMoveEvent(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        """Place a dimension on its measured endpoints when Enter is pressed.
+
+        Args:
+            event (QKeyEvent):
+                Key press delivered to the image view.
+        """
+        if (
+            self._pending_dimension is not None
+            and event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+            and event.modifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)
+        ):
+            self._place_dimension(self._pending_dimension)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         """Complete an active outline or brush stroke.
@@ -346,19 +482,20 @@ class ImageView(pg.GraphicsLayoutWidget):
         super().mouseReleaseEvent(event)
 
     def leaveEvent(self, event: QEvent) -> None:
-        """Hide the brush outline when the pointer leaves the image view.
+        """Hide cursor previews when the pointer leaves the image view.
 
         Args:
             event (QEvent):
                 Qt event for leaving the view.
         """
         self._brush_border.hide()
+        self.annotation_layer.set_preview(None)
         super().leaveEvent(event)
 
     def _update_brush_outline(self, scene_pos: QPointF) -> None:
         """Centre the outline on the same pixel that receives the stroke."""
         pixel = self._pixel_at(scene_pos) if self._view.sceneBoundingRect().contains(scene_pos) else None
-        if self._calibrating or pixel is None:
+        if self.calibrating or self.annotation_active or pixel is None:
             self._brush_border.hide()
             return
         x, y = pixel
@@ -419,8 +556,19 @@ class ImageView(pg.GraphicsLayoutWidget):
         pixel = self._pixel_at(scene_pos)
         if pixel is None:
             return
-        if self._calibrating:
-            self._click_calibration_point(self._image.mapFromScene(scene_pos))
+        if self._pending_dimension is not None:
+            point = self._image.mapFromScene(scene_pos)
+            self._place_dimension(self._pending_dimension.at_cursor(point))
+        elif self._line_tool is not None:
+            self._click_line_point(self._image.mapFromScene(scene_pos))
+        elif self._scale_bar is not None:
+            self.annotation_layer.annotations.append(self._bar_at(self._image.mapFromScene(scene_pos)))
+            self.end_annotation()
+            self.annotation_placed.emit()
+        elif self.removing_annotation:
+            self.annotation_layer.remove_nearest(self._image.mapFromScene(scene_pos))
+            self.end_annotation()
+            self.annotation_removed.emit()
         elif self._tool == "polygon":
             self._click_polygon(scene_pos)
         elif self._tool == "flood":
@@ -496,20 +644,44 @@ class ImageView(pg.GraphicsLayoutWidget):
             self._draw_roi(self._draft_roi)
             self.polygon_drawing_changed.emit()
 
-    def _click_calibration_point(self, point: QPointF) -> None:
-        """Record a calibration endpoint and emit the length of a completed line."""
-        if self._calibration_start is None:
-            self._calibration_start = point
-            self._calibration_line.setLine(QLineF(point, point))
-            self._calibration_line.show()
-            self.calibration_anchor_set.emit()
+    def _bar_at(self, point: QPointF) -> ScaleBar:
+        """Centre the pending bar on the pointer and keep it within the image."""
+        width, thickness, show_length = self._scale_bar
+        bounds = self._image.boundingRect()
+        x = max(0, min(point.x() - width / 2, bounds.width() - width))
+        y = max(0, min(point.y() - thickness / 2, bounds.height() - thickness))
+        return QRectF(x, y, width, thickness), show_length
+
+    def _click_line_point(self, point: QPointF) -> None:
+        """Record an endpoint for calibration or for a dimension annotation."""
+        if self._line_start is None:
+            self._line_start = point
+            if self.calibrating:
+                self._calibration_line.setLine(QLineF(point, point))
+                self._calibration_line.show()
+                self.calibration_anchor_set.emit()
+            else:
+                self.annotation_anchor_set.emit()
             return
-        line = QLineF(self._calibration_start, point)
-        if not line.isNull():
+        line = QLineF(self._line_start, point)
+        if line.isNull():
+            return
+        if self.calibrating:
             self._calibration_line.setLine(line)
-            self._calibration_start = None
-            self._calibrating = False
+            self._line_start = None
+            self._line_tool = None
             self.calibration_line_measured.emit(line.length())
+        else:
+            self._line_start = None
+            self._pending_dimension = Dimension(line)
+            self.annotation_layer.set_preview(self._pending_dimension)
+            self.dimension_endpoints_set.emit()
+
+    def _place_dimension(self, dimension: Dimension) -> None:
+        """Commit the line at its chosen offset and finish placement."""
+        self.annotation_layer.annotations.append(dimension)
+        self.end_annotation()
+        self.annotation_placed.emit()
 
 
 class ChannelHistograms(QWidget):
@@ -544,10 +716,6 @@ class ChannelHistograms(QWidget):
         self._caption = QLabel(self.CAPTION)
         layout.addWidget(self._caption, 0, 0)
         layout.addWidget(self._plots, 1, 0)
-        self._range_readout = QLabel()
-        self._range_readout.setWordWrap(True)
-        self._range_readout.setToolTip("Inclusive intensity bounds and number of accepted levels for each channel.")
-        layout.addWidget(self._range_readout, 2, 0)
         layout.setRowStretch(1, 1)
         selector = QWidget()
         selector_layout = QHBoxLayout(selector)
@@ -575,6 +743,16 @@ class ChannelHistograms(QWidget):
         self._plot.setLogMode(x=False, y=True)
         self._plot.setXRange(0, 255, padding=0.01)
         self._plot.getAxis("left").setWidth(51)
+        view = self._plot.getViewBox()
+        self._range_readout = pg.TextItem(anchor=(0, 1))
+        # Parent directly to the ViewBox so the position is in plot pixels, outside the data transform.
+        self._range_readout.setParentItem(view)
+        self._range_readout.setZValue(5)
+        self._range_readout.setFont(self.font())
+        self._range_readout.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self._range_readout.textItem.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        self._range_readout.setToolTip("Inclusive intensity bounds and number of accepted levels for each channel.")
+        view.sigResized.connect(self._position_range_readout)
         self._curves: list[pg.PlotDataItem] = []
         self._ranges: list[pg.LinearRegionItem] = []
         self._markers: list[pg.InfiniteLine] = []
@@ -612,6 +790,11 @@ class ChannelHistograms(QWidget):
             ("#ff8189", "#69dea9", "#81b5ff", "#cad5e6") if dark else ("#a52843", "#176a4b", "#245eb0", "#435875")
         )
         axis_colour = "#aebbd0" if dark else "#515f75"
+        readout_background = pg.mkColor(background)
+        readout_background.setAlpha(235)
+        self._range_readout.fill = pg.mkBrush(readout_background)
+        self._range_readout.setColor(axis_colour)
+        self._range_readout.update()
         for side in ("left", "bottom"):
             axis = self._plot.getAxis(side)
             axis.setPen(axis_colour)
@@ -695,7 +878,18 @@ class ChannelHistograms(QWidget):
             count = high - low + 1
             unit = "level" if count == 1 else "levels"
             entries.append(f"{channel}\u00a0{low}–{high}\u00a0({count}\u00a0{unit})")
-        self._range_readout.setText("  ·  ".join(entries))
+        self._range_readout.setText("    ".join(entries))
+        self._position_range_readout()
+
+    def _position_range_readout(self) -> None:
+        """Keep the level readout inside the plot just above its horizontal axis."""
+        bounds = self._plot.getViewBox().rect()
+        inset = 4
+        available_width = max(1, bounds.width() - 2 * inset)
+        self._range_readout.setTextWidth(-1)
+        if self._range_readout.boundingRect().width() > available_width:
+            self._range_readout.setTextWidth(available_width)
+        self._range_readout.setPos(bounds.left() + inset, bounds.bottom() - inset)
 
     def _change_active_channel(self, index: int, checked: bool) -> None:
         """Keep at most one histogram range emphasised and draggable."""

@@ -35,13 +35,15 @@ from .adjustments import ColourCorrection, adjust_display
 from .appearance import (
     THEME_MODES,
     PreferencesDialog,
+    annotation_font_preferences,
     application_palette,
     font_size_preference,
+    image_colour_preferences,
     length_unit_preference,
 )
 from .imaging import CameraFeed, image_to_rgb, rgb_to_image
 from .measurement import ROI, Draft, Measurement, Pixel, Polygon, channel_histograms, greyscale
-from .panels import ControlsPanel, LinearCalibrationDialog, SourcePanel
+from .panels import ControlsPanel, LinearCalibrationDialog, ScaleBarDialog, SourcePanel
 from .units import LENGTH_UNITS
 from .viewer import ChannelHistograms, ImageView
 
@@ -86,6 +88,16 @@ class MainWindow(QMainWindow):
             Open the application preferences dialog.
         calibrate_action (QAction):
             Start calibration from a known linear feature.
+        image_width_action (QAction):
+            Set the image calibration from its full physical width.
+        dimension_action (QAction):
+            Place a dimension with two measured endpoints.
+        scale_bar_action (QAction):
+            Configure and place a scale bar.
+        remove_annotation_action (QAction):
+            Arm the tool that removes the annotation nearest an image click.
+        undo_annotation_action (QAction):
+            Remove the most recently placed annotation.
         close_polygon_action (QAction):
             Close the active polygon outline.
         dilate_action (QAction):
@@ -101,7 +113,7 @@ class MainWindow(QMainWindow):
         remove_action (QAction):
             Delete the region being edited or discard a new preview.
         cancel_action (QAction):
-            Cancel the current calibration, outline or preview.
+            Cancel the current calibration, annotation placement, outline or preview.
     """
 
     def __init__(self, camera: CameraFeed | None = None, settings: QSettings | None = None) -> None:
@@ -120,10 +132,12 @@ class MainWindow(QMainWindow):
         self._menu_font_size = font_size_preference(self._settings)
         self._platform_style = QApplication.style().objectName()
 
-        self.sources = SourcePanel()
-        self.image = ImageView()
-        self.histograms = ChannelHistograms()
         self.controls = ControlsPanel(length_unit=length_unit_preference(self._settings))
+        self.sources = SourcePanel(accepted_area=self.controls.accepted_area)
+        self.image = ImageView()
+        self.image.set_image_colours(image_colour_preferences(self._settings))
+        self.image.annotation_layer.set_label_font(*annotation_font_preferences(self._settings))
+        self.histograms = ChannelHistograms()
         self.source_caption = QLabel("Open an image or start the live feed")
         self.source_caption.setTextFormat(Qt.TextFormat.PlainText)
         self.source_caption.setWordWrap(True)
@@ -190,6 +204,14 @@ class MainWindow(QMainWindow):
 
         calibrate = menu_bar.addMenu("&Calibrate")
         self.calibrate_action = calibrate.addAction("From &Linear Feature…", self._begin_calibration)
+        self.image_width_action = calibrate.addAction("Set &Image Width…", self._calibrate_image_width)
+        annotate = menu_bar.addMenu("A&nnotate")
+        self.dimension_action = annotate.addAction("Add &Dimension", self._begin_dimension)
+        self.scale_bar_action = annotate.addAction("Add &Scale Bar…", self._configure_scale_bar)
+        self.remove_annotation_action = annotate.addAction("&Remove Annotation")
+        self.remove_annotation_action.setCheckable(True)
+        self.remove_annotation_action.triggered.connect(self._toggle_remove_annotation)
+        self.undo_annotation_action = annotate.addAction("Remove &Last Annotation", self._undo_annotation)
         selection = menu_bar.addMenu("&Selection")
         self.close_polygon_action = selection.addAction("Close &Polygon", QKeySequence("C"), self.image.close_polygon)
         self.fill_action = selection.addAction("&Fill holes", QKeySequence("F"), self._fill_preview)
@@ -231,7 +253,7 @@ class MainWindow(QMainWindow):
         self.accept_action.triggered.connect(self._accept)
         self.exclude_action = QAction("E&xclude", self)
         self.exclude_action.setShortcuts([QKeySequence("Shift+Return"), QKeySequence("Shift+Enter")])
-        self.exclude_action.setStatusTip("Accept the preview as a purple exclusion.")
+        self.exclude_action.setStatusTip("Commit the preview as an excluded region.")
         self.exclude_action.triggered.connect(lambda: self._accept(excluded=True))
         self.remove_action = selection.addAction("&Delete", QKeySequence("Delete"), self._remove)
         self.cancel_action = selection.addAction("&Cancel", QKeySequence("Escape"), self._cancel)
@@ -249,6 +271,9 @@ class MainWindow(QMainWindow):
         self.controls.exclude.setDefaultAction(self.exclude_action)
         self.controls.remove.setDefaultAction(self.remove_action)
         self.controls.cancel.setDefaultAction(self.cancel_action)
+        self.controls.set_annotation_actions(
+            self.dimension_action, self.scale_bar_action, self.remove_annotation_action
+        )
 
     def _open_user_guide(self) -> None:
         """Open the bundled Windows user guide or its online counterpart."""
@@ -314,24 +339,39 @@ class MainWindow(QMainWindow):
             self,
             font_size=font_size_preference(self._settings),
             length_unit=self.controls.scale.unit,
+            colours=image_colour_preferences(self._settings),
+            annotation_font=annotation_font_preferences(self._settings),
         )
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         dialog.accepted.connect(
             lambda: self._save_preferences(
-                dialog.theme.currentData(), dialog.font_size.currentData(), dialog.length_unit.currentData()
+                dialog.theme.currentData(),
+                dialog.font_size.currentData(),
+                dialog.length_unit.currentData(),
+                dialog.colours,
+                (dialog.annotation_font_family.currentData(), dialog.annotation_font_size.value()),
             )
         )
         dialog.open()
 
-    def _save_preferences(self, mode: str, font_size: int, length_unit: str) -> None:
-        """Save preferences and apply the theme and length unit immediately."""
+    def _save_preferences(
+        self, mode: str, font_size: int, length_unit: str, colours: dict[str, str], annotation_font: tuple[str, int]
+    ) -> None:
+        """Save preferences and apply live appearance and measurement settings."""
         self._settings.setValue("appearance", mode)
         self._settings.setValue("font_size", font_size)
         self._settings.setValue("length_unit", length_unit)
+        for role, colour in colours.items():
+            self._settings.setValue(f"colours/{role}", colour)
+        self._settings.setValue("annotations/font_family", annotation_font[0])
+        self._settings.setValue("annotations/font_size", annotation_font[1])
         self._settings.sync()
         self._apply_appearance(mode)
         self.controls.scale.set_unit(LENGTH_UNITS[length_unit])
+        self.image.set_image_colours(colours)
+        self.image.annotation_layer.set_label_font(*annotation_font)
         self._update_totals()
+        self._sync_preview()
 
     def _apply_appearance(self, mode: str) -> None:
         """Apply the chosen colour scheme, style and palette."""
@@ -378,6 +418,10 @@ class MainWindow(QMainWindow):
         self.image.polygon_drawing_changed.connect(self._sync_preview)
         self.image.calibration_anchor_set.connect(self._prompt_calibration_endpoint)
         self.image.calibration_line_measured.connect(self._enter_calibration_length)
+        self.image.annotation_anchor_set.connect(self._prompt_dimension_endpoint)
+        self.image.dimension_endpoints_set.connect(self._prompt_dimension_offset)
+        self.image.annotation_placed.connect(self._annotation_placed)
+        self.image.annotation_removed.connect(self._annotation_removed)
         self.controls.selection_tool.changed.connect(self._update_selection_tool)
         self.controls.brush_diameter.currentIndexChanged.connect(self._update_brush_outline)
         self._update_brush_outline()
@@ -445,12 +489,12 @@ class MainWindow(QMainWindow):
     def _can_change_source(self) -> bool:
         """Check whether the current source and selections can be replaced."""
         model = self.measurement
-        if model is None or not (model.regions or model.draft):
+        if model is None or not (model.regions or model.draft or self.image.annotation_layer.annotations):
             return True
         choice = QMessageBox.question(
             self,
             "Change image",
-            "Open the new source and discard the selections on this image?",
+            "Open the new source and discard the selections and annotations on this image?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )
@@ -549,7 +593,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage("Choose a point or draw an ROI to start a selection.", 5000)
 
     def _save_image(self) -> None:
-        """Save the adjusted image pixels to a PNG chosen by the user."""
+        """Save the adjusted image and opaque annotations to a PNG."""
         model = self.measurement
         if model is None:
             return
@@ -561,6 +605,7 @@ class MainWindow(QMainWindow):
             return
         (path,) = dialog.selectedFiles()
         image = rgb_to_image(model.rgb, alpha=model.selection_alpha())
+        self.image.annotation_layer.composite(image)
         image.setText("SelectedPixels", str(model.pixel_count))
         scale = self.controls.scale.value()
         area = model.area(scale)
@@ -663,19 +708,25 @@ class MainWindow(QMainWindow):
         """Prompt for the second endpoint of the calibration line."""
         self.statusBar().showMessage("Click the other end of the feature. Esc cancels.")
 
-    def _enter_calibration_length(self, pixel_length: float) -> None:
-        """Prompt for the physical length of the calibration line."""
+    def _calibrate_image_width(self) -> None:
+        """Use the physical width of the whole image to set the scale."""
+        if model := self.measurement:
+            self._enter_calibration_length(model.rgb.shape[1], full_width=True)
+
+    def _enter_calibration_length(self, pixel_length: float, *, full_width: bool = False) -> None:
+        """Prompt for the physical length of the calibration line or image width."""
         model = self.measurement
         scale = self.controls.scale
         limits = (10 ** -scale.decimals(), scale.maximum())
-        dialog = LinearCalibrationDialog(pixel_length, limits, self, unit=scale.unit)
+        dialog = LinearCalibrationDialog(pixel_length, limits, self, unit=scale.unit, full_width=full_width)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
 
         def finish(result: int) -> None:
             """Apply an accepted calibration to the same measurement."""
             if self.measurement is not model:
                 return
-            self._end_calibration()
+            if not full_width:
+                self._end_calibration()
             if result == QDialog.DialogCode.Accepted:
                 scale.setValue(dialog.pixels_per_unit)
                 self.statusBar().showMessage(f"Scale set to {scale.value():,.6g} px/{scale.unit.symbol}.", 5000)
@@ -688,6 +739,83 @@ class MainWindow(QMainWindow):
         self.image.end_calibration()
         self.statusBar().clearMessage()
         self._sync_preview()
+
+    def _begin_dimension(self) -> None:
+        """Arm the dimension tool for the first endpoint."""
+        self.image.begin_dimension()
+        self._prompt_annotation_placement("Click one end of the dimension. Esc cancels.")
+
+    def _prompt_dimension_endpoint(self) -> None:
+        """Ask for the second dimension endpoint."""
+        self.statusBar().showMessage("Click the other end of the dimension. Esc cancels.")
+
+    def _prompt_dimension_offset(self) -> None:
+        """Explain how to place the dimension once both endpoints are fixed."""
+        self.image.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.statusBar().showMessage(
+            "Press Enter to place on the endpoints, or move and click to offset. Esc cancels."
+        )
+
+    def _configure_scale_bar(self) -> None:
+        """Prompt for a calibrated length, thickness and optional label."""
+        model = self.measurement
+        scale = self.controls.scale
+        if model is None or not scale.value():
+            return
+        height, width = model.rgb.shape[:2]
+        dialog = ScaleBarDialog(width, height, scale.value(), scale.unit, self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+
+        def place() -> None:
+            """Arm scale bar placement for the same source after acceptance."""
+            if self.measurement is model:
+                length = min(max(1, dialog.pixel_length), width)
+                self.image.begin_scale_bar(length, dialog.thickness.value(), dialog.show_length.isChecked())
+                self._prompt_annotation_placement("Move the bar into position and click to place it. Esc cancels.")
+
+        dialog.accepted.connect(place)
+        dialog.open()
+
+    def _prompt_annotation_placement(self, message: str) -> None:
+        """Focus the image and show the next instruction for the placement tool."""
+        self.image.setFocus(Qt.FocusReason.OtherFocusReason)
+        self.statusBar().showMessage(message)
+        self._sync_preview()
+
+    def _annotation_placed(self) -> None:
+        """Restore selection controls when annotation placement is complete."""
+        self.statusBar().showMessage("Annotation placed.", 3000)
+        self._sync_preview()
+
+    def _toggle_remove_annotation(self, checked: bool) -> None:
+        """Start or cancel removal by the next click on the image."""
+        if checked:
+            self.image.begin_remove_annotation()
+            self._prompt_annotation_placement("Click the image near the annotation to remove. Esc cancels.")
+        else:
+            self._cancel()
+
+    def _annotation_removed(self) -> None:
+        """Restore selection controls after removing the nearest annotation."""
+        self.statusBar().showMessage("Annotation removed.", 3000)
+        self._sync_preview()
+
+    def _undo_annotation(self) -> None:
+        """Remove the most recent annotation and refresh the menu state."""
+        self.image.remove_last_annotation()
+        self._sync_annotation_actions()
+
+    def _sync_annotation_actions(self) -> None:
+        """Enable annotation commands when the source and calibration allow them."""
+        ready = self.measurement is not None and not (self.image.calibrating or self.image.annotation_active)
+        calibrated = ready and self.controls.scale.value() > 0
+        self.dimension_action.setEnabled(calibrated)
+        self.scale_bar_action.setEnabled(calibrated)
+        can_remove = ready and bool(self.image.annotation_layer.annotations)
+        removing = self.image.removing_annotation
+        self.remove_annotation_action.setEnabled(can_remove or removing)
+        self.remove_annotation_action.setChecked(removing)
+        self.undo_annotation_action.setEnabled(can_remove)
 
     def _select_pixel(self, x: int, y: int) -> None:
         """Start or reopen a trial at the clicked image pixel."""
@@ -769,13 +897,16 @@ class MainWindow(QMainWindow):
         model = self.measurement
         draft = model.draft if model is not None else None
         count = int(np.count_nonzero(draft.mask)) if draft is not None else 0
-        drawing_line = self.image.calibrating
+        drawing_line = self.image.calibrating or self.image.annotation_active
         drawing_polygon = self.image.drawing_polygon
         idle = not (drawing_line or drawing_polygon)
         can_modify_preview = bool(count) and idle
         can_morph = can_modify_preview and draft is not None and draft.seed is not None
         self.close_polygon_action.setEnabled(self.image.can_close_polygon)
         self.calibrate_action.setEnabled(model is not None and not drawing_line)
+        self.image_width_action.setEnabled(self.calibrate_action.isEnabled())
+        self._sync_annotation_actions()
+        self.controls.scale.setEnabled(not self.image.annotation_active)
         self.controls.set_selection_enabled(model is not None and not drawing_line)
         self.controls.auto_colour_button.setEnabled(idle and count > 1)
         self.accept_action.setEnabled(can_modify_preview)
@@ -858,7 +989,12 @@ class MainWindow(QMainWindow):
             self._refresh_selection()
 
     def _cancel(self) -> None:
-        """Cancel the active calibration, polygon outline or trial."""
+        """Cancel the active annotation, calibration, polygon outline or trial."""
+        if self.image.annotation_active:
+            self.image.end_annotation()
+            self.statusBar().clearMessage()
+            self._sync_preview()
+            return
         if self.image.calibrating:
             self._end_calibration()
             return
@@ -876,6 +1012,8 @@ class MainWindow(QMainWindow):
         pixels = model.pixel_count if model is not None else 0
         scale = self.controls.scale
         value = scale.value()
+        self.image.annotation_layer.set_calibration(value, scale.unit.symbol)
+        self._sync_annotation_actions()
         area = model.area(value) if model is not None else (0.0 if value else None)
         self.controls.pixels.setText(f"{pixels:,} px")
         if area is not None:

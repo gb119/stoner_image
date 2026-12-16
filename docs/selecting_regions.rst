@@ -55,8 +55,8 @@ Refine a colour match
   the active channel, or on all four channels when none is active. Intensity
   values run from 0 to 255. A band can shrink to a single level, and a move
   stops at either end of the intensity axis.
-* The readout beneath the histogram shows each band's inclusive bounds and
-  number of matching levels. With **R** active, :kbd:`Ctrl+↑` changes
+* The readout just above the histogram's horizontal axis shows each band's
+  inclusive bounds and number of matching levels. With **R** active, :kbd:`Ctrl+↑` changes
   **R 88–112 (25 levels)** to **R 87–113 (27 levels)**. Pressing :kbd:`Ctrl+→`
   then moves it to **R 88–114 (27 levels)**. Compare the readout with the
   amber preview as you adjust the match.

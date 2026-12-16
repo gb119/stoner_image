@@ -5,13 +5,17 @@ by the explicit light and dark themes.
 """
 
 from PyQt6.QtCore import QSettings, Qt
-from PyQt6.QtGui import QColor, QPalette
+from PyQt6.QtGui import QColor, QFontDatabase, QIcon, QPalette, QPixmap
 from PyQt6.QtWidgets import (
+    QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
     QLabel,
+    QPushButton,
+    QSpinBox,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -24,6 +28,13 @@ THEME_MODES = {
     "dark": Qt.ColorScheme.Dark,
 }
 FONT_SIZES = range(8, 33)
+MAX_ANNOTATION_FONT_SIZE = 256
+DEFAULT_IMAGE_COLOURS = {
+    "trial": "#ffb83c",
+    "accepted": "#21dba9",
+    "excluded": "#b480f5",
+    "annotation": "#ffffff",
+}
 
 
 def font_size_preference(settings: QSettings) -> int:
@@ -59,6 +70,45 @@ def length_unit_preference(settings: QSettings) -> LengthUnit:
     return LENGTH_UNITS.get(symbol, DEFAULT_LENGTH_UNIT)
 
 
+def image_colour_preferences(settings: QSettings) -> dict[str, str]:
+    """Read the saved image overlay colours, using defaults for invalid values.
+
+    Args:
+        settings (QSettings):
+            Store containing the colour preferences.
+
+    Returns:
+        (dict[str, str]):
+            Opaque RGB colour names keyed by their role.
+    """
+    colours = {}
+    for role, default in DEFAULT_IMAGE_COLOURS.items():
+        colour = QColor(settings.value(f"colours/{role}", default, type=str))
+        colours[role] = colour.name() if colour.isValid() else default
+    return colours
+
+
+def annotation_font_preferences(settings: QSettings) -> tuple[str, int]:
+    """Read the saved annotation label font family and size.
+
+    Args:
+        settings (QSettings):
+            Store containing the label font preferences.
+
+    Returns:
+        (str):
+            Font family, or an empty string for the application default.
+        (int):
+            Pixel size, or zero for automatic sizing.
+    """
+    family = settings.value("annotations/font_family", "", type=str)
+    try:
+        size = settings.value("annotations/font_size", 0, type=int)
+    except (TypeError, ValueError, OverflowError):
+        size = 0
+    return family, size if 0 <= size <= MAX_ANNOTATION_FONT_SIZE else 0
+
+
 class PreferencesDialog(QDialog):
     """Edit the application's appearance and measurement preferences.
 
@@ -73,6 +123,10 @@ class PreferencesDialog(QDialog):
             Initial size in points, or zero to follow the system font size.
         length_unit (LengthUnit):
             Initial unit of length for calibration and area measurements.
+        colours (dict[str, str] | None):
+            Initial RGB colours for selection masks and annotations.
+        annotation_font (tuple[str, int]):
+            Initial annotation label font family and size in image pixels.
 
     Attributes:
         theme (QComboBox):
@@ -81,10 +135,23 @@ class PreferencesDialog(QDialog):
             Font size selector with the point size stored as item data.
         length_unit (QComboBox):
             Length unit selector with the unit symbol stored as item data.
+        colours (dict[str, str]):
+            RGB colour names keyed by their role.
+        annotation_font_family (QComboBox):
+            Font family for annotation labels.
+        annotation_font_size (QSpinBox):
+            Font size for annotation labels in image pixels, or zero for automatic sizing.
     """
 
     def __init__(
-        self, theme: str, parent: QWidget, *, font_size: int = 0, length_unit: LengthUnit = DEFAULT_LENGTH_UNIT
+        self,
+        theme: str,
+        parent: QWidget,
+        *,
+        font_size: int = 0,
+        length_unit: LengthUnit = DEFAULT_LENGTH_UNIT,
+        colours: dict[str, str] | None = None,
+        annotation_font: tuple[str, int] = ("", 0),
     ) -> None:
         super().__init__(parent)
         self.setWindowTitle("Preferences")
@@ -115,9 +182,63 @@ class PreferencesDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 12, 12, 12)
         layout.setSpacing(12)
-        layout.addLayout(form)
-        layout.addWidget(restart_notice)
+        tabs = QTabWidget()
+        general = QWidget()
+        general_layout = QVBoxLayout(general)
+        general_layout.addLayout(form)
+        general_layout.addWidget(restart_notice)
+        general_layout.addStretch()
+        tabs.addTab(general, "General")
+
+        self.colours = DEFAULT_IMAGE_COLOURS | (colours or {})
+        colour_tab = QWidget()
+        colour_form = QFormLayout(colour_tab)
+        for role, label in (
+            ("trial", "&Trial selection"),
+            ("accepted", "&Accepted selection"),
+            ("excluded", "&Excluded selection"),
+            ("annotation", "A&nnotations"),
+        ):
+            button = QPushButton()
+            button.setAccessibleName(label.replace("&", ""))
+            self._update_swatch(button, QColor(self.colours[role]))
+            button.clicked.connect(lambda _checked, r=role, b=button: self._choose_colour(r, b))
+            colour_form.addRow(label, button)
+        tabs.addTab(colour_tab, "Colours")
+
+        annotations = QWidget()
+        annotation_form = QFormLayout(annotations)
+        family, size = annotation_font
+        self.annotation_font_family = QComboBox()
+        self.annotation_font_family.addItem("Application default", "")
+        for name in QFontDatabase.families():
+            self.annotation_font_family.addItem(name, name)
+        index = self.annotation_font_family.findData(family)
+        self.annotation_font_family.setCurrentIndex(max(0, index))
+        self.annotation_font_size = QSpinBox()
+        self.annotation_font_size.setRange(0, MAX_ANNOTATION_FONT_SIZE)
+        self.annotation_font_size.setSpecialValueText("Automatic")
+        self.annotation_font_size.setSuffix(" px")
+        self.annotation_font_size.setValue(size)
+        annotation_form.addRow("Label &font", self.annotation_font_family)
+        annotation_form.addRow("Label &size", self.annotation_font_size)
+        tabs.addTab(annotations, "Annotations")
+        layout.addWidget(tabs)
         layout.addWidget(buttons)
+
+    def _choose_colour(self, role: str, button: QPushButton) -> None:
+        """Choose an RGB colour and update its swatch if accepted."""
+        colour = QColorDialog.getColor(QColor(self.colours[role]), self, button.accessibleName())
+        if colour.isValid():
+            self.colours[role] = colour.name()
+            self._update_swatch(button, colour)
+
+    def _update_swatch(self, button: QPushButton, colour: QColor) -> None:
+        """Show the chosen colour alongside its hexadecimal RGB value."""
+        swatch = QPixmap(18, 14)
+        swatch.fill(colour)
+        button.setIcon(QIcon(swatch))
+        button.setText(colour.name())
 
 
 def application_palette(dark: bool) -> QPalette:

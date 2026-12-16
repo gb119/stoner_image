@@ -32,10 +32,11 @@ Keyboard shortcuts
      - Move the active histogram band left or right by one level, keeping its
        width. With no channel active, move all four bands.
    * - :kbd:`Enter`
-     - Include the trial in the measured area.
+     - Include the trial in the measured area, or place a dimension on its
+       measured endpoints after the second click.
    * - :kbd:`Shift+Enter`
      - Commit the trial as an exclusion.
    * - :kbd:`Delete`
      - Remove a reopened region or discard a new trial.
    * - :kbd:`Esc`
-     - Cancel the calibration, open outline or trial selection.
+     - Cancel calibration, an annotation tool, an open outline or a trial selection.

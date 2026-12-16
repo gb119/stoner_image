@@ -25,11 +25,17 @@ def test_appearance_updates_widgets_and_histograms_and_persists(
     qtbot.waitUntil(lambda: window.palette().color(role).name() == "#f5f5f5")
     light = window.palette().color(role)
     light_plot = window.histograms._plots.backgroundBrush().color()
+    tools = (window.controls.add_dimension, window.controls.add_scale_bar, window.controls.remove_annotation)
+    light_icons = [tool.icon().pixmap(tool.iconSize()).toImage() for tool in tools]
 
     change_theme(qtbot, window, "dark")
     assert not QApplication.testAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
     qtbot.waitUntil(lambda: window.palette().color(role).lightness() < light.lightness())
     assert window.histograms._plots.backgroundBrush().color().lightness() < light_plot.lightness()
+    assert all(
+        tool.icon().pixmap(tool.iconSize()).toImage() != light_icon
+        for tool, light_icon in zip(tools, light_icons, strict=True)
+    )
     change_theme(qtbot, window, "light", accept=False)
     window.close()
     settings = QSettings(str(tmp_path / "appearance.ini"), QSettings.Format.IniFormat)

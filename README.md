@@ -1,15 +1,16 @@
 # Stoner Image
 
-[![Tests](https://github.com/gb119/stoner_image/actions/workflows/tests.yml/badge.svg)](https://github.com/gb119/stoner_image/actions/workflows/tests.yml)
-[![Codacy Badge](https://app.codacy.com/project/badge/Grade/df9cf65817b84bcdbbeeff26d33ec4e4)](https://app.codacy.com/gh/gb119/stoner_image/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade)
+[![Tests][tests-badge]][tests-workflow]
+[![Codacy Badge][codacy-badge]][codacy-dashboard]
 [![Docs][docs-badge]][published-docs]
 [![PyPI version][pypi-version-badge]][pypi-package]
 [![Conda version][conda-version-badge]][conda-package]
 
 Stoner Image measures the projected area of objects in digital microscope images.
 It can open saved images or capture a frame from a camera available to Windows.
-Set the image scale by entering a value in pixels per length unit or by marking
-the endpoints of a feature of known length. The default unit is centimetres.
+Set the image scale from a known feature length, the full image width or a
+scale in pixels per length unit. The default unit is centimetres. Add dimensions
+and scale bars to mark calibrated lengths on the image.
 
 The application was developed to measure thin films grown on substrates. Its
 selection tools help identify irregularly shaped films whose shade differs only
@@ -21,7 +22,7 @@ The [user guide][published-docs] includes a real film and substrate image,
 a synthetic image with a known area, and dark-mode screenshots of the
 measurement workflow.
 
-![Stoner Image in dark mode showing the microscope image, colour histograms and Curves tab][app-screenshot]
+![Stoner Image with a film selection, offset dimension and labelled scale bar][app-screenshot]
 
 ## Install with Conda
 
@@ -81,7 +82,9 @@ that belong to the substrate.
    known length, and enter that length in the selected unit. The result fills
    **Scale** and updates the accepted area. You can also enter **Scale** directly
    in pixels per selected unit. A 0.5 cm feature spanning 250 image pixels gives
-   500 px/cm. Use a feature measured at the current magnification and image size.
+   500 px/cm. If the microscope reports the full field width, enter it under
+   **Calibrate → Set Image Width**. Use a measurement at the current
+   magnification and image size.
 3. In the **Selection** icon row, choose **Point** and click a representative film
    pixel, or choose **Rectangle ROI** or **Ellipse ROI** and drag over a patch of
    film. The ROI histograms show the unselected pixels in the sample. The initial
@@ -97,8 +100,8 @@ that belong to the substrate.
    button again to dim all four bands and disable dragging. **Ctrl+↑** and
    **Ctrl+↓** expand and shrink the active band. **Ctrl+←** and **Ctrl+→** move
    it. These shortcuts edit all four bands when no channel is active.
-   The readout beneath the plot shows each band's inclusive bounds and number
-   of matching intensity levels. **R 88–112 (25 levels)** includes both endpoints.
+   The readout just above the x-axis shows each band's inclusive bounds and
+   number of matching intensity levels. **R 88–112 (25 levels)** includes both endpoints.
    The amber overlay previews pixels satisfying all four ranges and connected to
    the seed through shared pixel edges, including matches beyond the ROI.
    Polygon previews use the outline alone, independently of colour and
@@ -140,16 +143,33 @@ the new settings.
 
 ### Read the measured area
 
-**Accepted area** divides the included pixel count by the square of the scale
-to report the projected film area in the square of the selected length unit.
+**Accepted area**, between **Live camera** and **Saved images** on the left,
+shows the included pixel count and the projected film area in the square of the
+selected length unit. The area is the pixel count divided by the square of the scale.
 
 The preview, selection, histograms, and saved PNGs use the same adjusted pixels.
 When regions are committed, PNG alpha records inclusion and exclusion. PNG
 metadata records the included pixel count and, when calibrated, the scale and
-area.
-Use **Copy Image with Selection** to include overlays in the clipboard image.
-Images decoded by Qt at a higher bit depth are converted to 8-bit RGB. Selection
-and calibration are stored for the current session.
+area. PNG export draws annotations at the source resolution and sets the alpha
+of the annotation pixels to fully opaque.
+Use **Copy Image with Selection** to include selection overlays in the clipboard image.
+Images decoded by Qt at a higher bit depth are converted to 8-bit RGB. Editable
+selections, annotations and calibration are stored for the current session.
+
+### Annotate an image
+
+Use the **Annotations** icons below **Selection** after calibrating the image.
+
+- **Add Dimension** measures the distance between two clicks. Press **Enter**
+  to place the dimension on the measured endpoints, or move the pointer and
+  click a third time to position a parallel line with perpendicular extensions.
+- **Add Scale Bar** takes a physical length, a thickness in image pixels and an
+  optional length label. Move the preview into position and click to place it.
+- **Remove Annotation** removes the annotation closest to the next image click.
+
+In **Edit → Preferences**, the **Colours** tab sets the trial, accepted, excluded
+and annotation colours. The **Annotations** tab sets the label font and size in
+image pixels. See the [annotation guide](docs/annotations.rst) for the full workflow.
 
 ## Develop and package
 
@@ -206,9 +226,13 @@ Copyright © 2026 University of Leeds. Stoner Image is released under the [MIT L
 
 [qt-multimedia]: https://doc.qt.io/qt-6/qtmultimedia-index.html
 [codacy]: https://docs.codacy.com/coverage-reporter/
+[tests-badge]: https://github.com/gb119/stoner_image/actions/workflows/tests.yml/badge.svg
+[tests-workflow]: https://github.com/gb119/stoner_image/actions/workflows/tests.yml
+[codacy-badge]: https://app.codacy.com/project/badge/Grade/df9cf65817b84bcdbbeeff26d33ec4e4
+[codacy-dashboard]: https://app.codacy.com/gh/gb119/stoner_image/dashboard
 [docs-badge]: https://github.com/gb119/stoner_image/actions/workflows/docs.yml/badge.svg?branch=main
 [published-docs]: https://gb119.github.io/stoner_image/index.html
-[app-screenshot]: docs/_examples/walkthrough-curves-dark.png
+[app-screenshot]: docs/_examples/annotated-microscope.png
 [anaconda]: https://www.anaconda.com/docs/getting-started/installation
 [miniforge]: https://github.com/conda-forge/miniforge#miniforge
 [pypi-version-badge]: https://img.shields.io/pypi/v/stoner-image

@@ -3,7 +3,8 @@ Stoner Image user guide
 
 Stoner Image measures projected areas in digital microscope images. Open a
 saved image or capture a video frame, calibrate the image scale and select the
-areas you want to measure.
+areas you want to measure. Add dimensions and scale bars to show calibrated
+lengths on the image.
 
 The application is designed for irregular thin films whose colour differs
 only slightly from the underlying substrate. For a film of uniform thickness,
@@ -13,8 +14,8 @@ average magnetisation.
 
 Start with :doc:`installation` and try :doc:`quickstart` with a real film on a
 substrate or a synthetic image with a known area. When working on your own
-images, see :doc:`calibration`, :doc:`selecting_regions` and
-:doc:`display_adjustments`.
+images, see :doc:`calibration`, :doc:`selecting_regions`,
+:doc:`display_adjustments` and :doc:`annotations`.
 
 Copyright © 2026 University of Leeds. Stoner Image is released under the
 :doc:`MIT License <license>`.
@@ -33,6 +34,7 @@ Copyright © 2026 University of Leeds. Stoner Image is released under the
    calibration
    selecting_regions
    display_adjustments
+   annotations
    saving_images
 
 .. toctree::

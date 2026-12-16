@@ -72,9 +72,10 @@ environment.
 Choose a theme and font size
 ----------------------------
 
-Open :menuselection:`Edit --> Preferences` to choose the system theme, Light
-or Dark. Choose the system font size or a size in points. Restart Stoner
-Image to apply a new font size.
+On the **General** tab in :menuselection:`Edit --> Preferences`, choose the
+system theme, Light or Dark. Choose the system font size or a size in points.
+Restart Stoner Image to apply a new font size. See :doc:`annotations` for the
+selection colours and annotation label settings.
 
 Open the user guide and check the version
 -----------------------------------------

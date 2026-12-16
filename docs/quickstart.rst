@@ -53,7 +53,9 @@ scale bar.
 1. :download:`Download the practice image <_examples/practice-film.png>` and
    open it with :menuselection:`File --> Open image`.
 2. Set **Calibration → Scale** to **2000 px/cm**. The 1 mm bar in this image
-   spans 200 pixels. To practise calibrating from the bar, use
+   spans 200 pixels. To calibrate from the full image width, choose
+   :menuselection:`Calibrate --> Set Image Width` and enter **0.32 cm** for
+   the 640-pixel image. To practise calibrating from the bar, use
    :menuselection:`Calibrate --> From Linear Feature`, click the centres of the
    two end ticks and enter **0.10 cm**. The exact result below uses the typed
    scale, as clicking the ticks may introduce a small difference.
@@ -71,8 +73,18 @@ scale bar.
 
 To practise refining the measurement, click the patch again with **Point**.
 The accepted region opens for editing. Choose **R** above the histogram.
-Press :kbd:`Ctrl+↑` to expand the red range, then :kbd:`Ctrl+↓` to shrink it.
-Watch the red bounds and level count beneath the plot and the amber preview
-on the image. Click **R** again to dim all four bands, then try the same keys
-to adjust all channels together. Press :kbd:`Esc` to keep the original accepted
-area. See :ref:`refining-colour-match` for the other ways to adjust the bands.
+Press :kbd:`Ctrl+↑` to expand the red range.
+
+.. figure:: _examples/practice-histogram.png
+   :alt: Histogram with four intensity ranges and the numeric level readout just above the x-axis.
+   :width: 100%
+
+   The red range is active. The readout shows the inclusive bounds and the
+   number of intensity levels in each range.
+
+Press :kbd:`Ctrl+↓` to shrink the range again.
+Watch the red bounds and level count just above the horizontal axis and the
+amber preview on the image. Click **R** again to dim all four bands, then try
+the same keys to adjust all channels together. Press :kbd:`Esc` to keep the
+original accepted area. See :ref:`refining-colour-match` for the other ways to
+adjust the bands.
