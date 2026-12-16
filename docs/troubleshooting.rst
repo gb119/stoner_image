@@ -30,3 +30,10 @@ The new font size did not apply
 
 Click **OK** in **Preferences** and restart the application to apply the
 selected font size.
+
+A network drive is missing from the file dialog
+-----------------------------------------------
+
+On Windows, the file dialogs use the drives available to the current Windows
+session. Check the drive in File Explorer. If you know the share's UNC path, you
+can enter it directly in the dialog, for example ``\\server\share``.

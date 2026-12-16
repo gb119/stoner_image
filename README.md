@@ -15,9 +15,8 @@ slightly from the surrounding substrate. For a film of uniform thickness, multip
 the measured area by the thickness to estimate the film volume. Dividing the
 measured magnetic moment by that volume gives the film's average magnetisation.
 
-The [user guide](docs/) includes a practice image and step-by-step instructions
-for calibrating an image, separating the film from the substrate and reading
-the measured area.
+The [user guide](docs/) includes a real film and substrate image, a synthetic
+image with a known area, and dark-mode screenshots of the measurement workflow.
 
 ## Install with Miniforge
 
@@ -68,13 +67,14 @@ that belong to the substrate.
 
 1. Choose a folder in **Saved images** and select an image, or choose a camera,
    start the live feed, and click **Capture frame**. **File → Save image as PNG**
-   saves the frozen image for later use.
+   saves the frozen image for later use. The Windows file dialogs can browse
+   network drives available to your Windows session.
 2. Choose **Calibrate → From Linear Feature**, click both ends of a feature of
    known length, and enter that length in centimetres. The result fills **Scale**
    and updates the accepted area. You can also enter **Scale** directly in
    pixels per centimetre. A 0.5 cm feature spanning 250 image pixels gives
    500 px/cm. Use a feature measured at the current magnification and image size.
-3. Under **Selection → Tool**, choose **Point** and click a representative film
+3. In the **Selection** icon row, choose **Point** and click a representative film
    pixel, or choose **Rectangle ROI** or **Ellipse ROI** and drag over a patch of
    film. The ROI histograms show the unselected pixels in the sample. The initial
    bands trim 5% from each tail of each channel, rounded down to whole pixels.
@@ -99,11 +99,10 @@ that belong to the substrate.
    edit the original seed's ranges. Press **Enter** to include the region or
    **Shift+Enter** to exclude it. Press **Esc** to cancel or **Delete** to remove it.
 
-Before accepting a colour-matched preview, press `+` to dilate or `-` to erode it
-by one pixel along shared edges. To close small holes, apply as many dilations
-as needed, then apply the same number of erosions to bring the outside edge back
-in. This can also smooth narrow concavities. Changing a histogram range
-recalculates the preview from the seed and the new ranges.
+Press **Home** to fit the image to the viewport, or **F** to fill holes fully
+enclosed by a trial selection. Before accepting a colour-matched trial, press
+`+` to dilate it or `-` to erode it by one pixel along shared edges. Changing a
+histogram range recalculates the preview from the seed and the new ranges.
 
 ### Improve separation between film and substrate
 
@@ -114,10 +113,11 @@ It keeps the trial selection and updates its histogram ranges.
 
 Under **Display adjustments**, use **Tone** for brightness and contrast,
 **Hue / Saturation** for colour and saturation, or **Colour balance** for
-cyan–red, magenta–green, and yellow–blue adjustments. Manual sliders apply after
-the automatic correction and update the colour-matching preview using its current
-ranges. **Reset display** clears the correction and the adjustments on all three
-tabs. Accepted regions retain their selected pixels.
+cyan–red, magenta–green, and yellow–blue adjustments. Use **Curves** to edit
+the shared value or individual RGB transfer curves. Display adjustments recalculate
+the active colour-matching preview using its current ranges. **Reset display**
+clears the correction, sliders and curves. Accepted regions retain their
+selected pixels.
 
 ### Read the measured area
 
@@ -125,6 +125,9 @@ tabs. Accepted regions retain their selected pixels.
 in pixels per centimetre to report the projected film area in cm².
 
 The preview, selection, histograms, and saved PNGs use the same adjusted pixels.
+When regions are committed, PNG alpha records inclusion and exclusion. PNG
+metadata records the included pixel count and, when calibrated, the scale and
+area.
 Use **Copy Image with Selection** to include overlays in the clipboard image.
 Images decoded by Qt at a higher bit depth are converted to 8-bit RGB. Selection
 and calibration are stored for the current session.

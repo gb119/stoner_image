@@ -20,6 +20,15 @@ To use a known length visible in the image:
    scale. For a 1 mm feature, enter 0.10 cm.
 4. Click **OK** to apply the scale, or cancel to retain the previous value.
 
+.. figure:: _examples/calibrating.png
+   :alt: Dark calibration dialog showing a known length of 0.8 cm between two ruler ticks.
+   :width: 100%
+
+   The plastic ruler beside the substrate has 1 mm ticks. Count the spaces
+   between the marked ticks. Eight spaces span 8 mm, so enter **0.80 cm**.
+   In this capture the marked length is **1,623.69 px**, giving a scale of
+   **2,029.61 px/cm**. Use a ruler or reference in the sample plane.
+
 Read the result
 ---------------
 

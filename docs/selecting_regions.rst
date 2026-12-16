@@ -20,8 +20,8 @@ see its name. Press :kbd:`Home` to centre the image and fit it to the viewport.
        The match can extend beyond the sampled region of interest (ROI).
    * - **Polygon**
      - Click around the film boundary. Click the first vertex again or press
-       :kbd:`C` to close the outline and fill its interior. This tool selects
-       by geometry alone. Press :kbd:`Esc` to cancel an open outline.
+       :kbd:`C` to preview the available pixels inside the outline. This tool
+       selects by geometry alone. Press :kbd:`Esc` to cancel an open outline.
 
 The amber overlay is the trial selection. For colour matching, every selected
 pixel must satisfy the red, green, blue and greyscale ranges and be connected
@@ -35,7 +35,8 @@ Refine a colour match
 
 * The marker on each histogram shows the seed intensity. Drag an edge of the
   shaded band to change one limit, or drag inside the band to move both.
-  The logarithmic count scale helps you spot small peaks.
+  The cursor indicates whether the drag resizes or moves the band. The
+  logarithmic count scale helps you spot small peaks.
 * Press :kbd:`F` or choose :menuselection:`Selection --> Fill holes` to add
   unclaimed pixels in holes that the trial completely encloses.
 * Press :kbd:`+` to grow a colour-matched trial by one pixel along shared edges,
@@ -51,6 +52,8 @@ Press :kbd:`Enter` to include the trial in **Accepted area**. The region turns
 teal. Press :kbd:`Shift+Enter` to commit it as a purple exclusion, which is
 useful for substrate or contamination. Both included and excluded pixels are
 reserved, so a later colour match cannot grow through either kind of region.
+Closing a polygon creates a trial. Use the same commit shortcuts to include
+or exclude it. See :doc:`quickstart` for an example of both overlays.
 
 Use **Point** to click a committed region and reopen it. For colour-matched
 regions you can refine the histogram bands. Press :kbd:`Enter` or

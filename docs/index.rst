@@ -11,9 +11,10 @@ multiply the projected area by the thickness to estimate its volume. Divide
 its magnetic moment by that volume, using consistent units, to find the
 average magnetisation.
 
-Start with :doc:`installation` and try :doc:`quickstart` using the downloadable
-practice image. When working on your own images, see :doc:`calibration`,
-:doc:`selecting_regions` and :doc:`display_adjustments`.
+Start with :doc:`installation` and try :doc:`quickstart` with a real film on a
+substrate or a synthetic image with a known area. When working on your own
+images, see :doc:`calibration`, :doc:`selecting_regions` and
+:doc:`display_adjustments`.
 
 .. toctree::
    :maxdepth: 2

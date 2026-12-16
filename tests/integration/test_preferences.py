@@ -18,11 +18,13 @@ def test_appearance_updates_widgets_and_histograms_and_persists(
     """Verify that theme changes recolour the window and persist after closing."""
     role = QPalette.ColorRole.Window
     change_theme(qtbot, window, "light")
+    assert not QApplication.testAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
     qtbot.waitUntil(lambda: window.palette().color(role).name() == "#f5f5f5")
     light = window.palette().color(role)
     light_plot = window.histograms._plots.backgroundBrush().color()
 
     change_theme(qtbot, window, "dark")
+    assert not QApplication.testAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs)
     qtbot.waitUntil(lambda: window.palette().color(role).lightness() < light.lightness())
     assert window.histograms._plots.backgroundBrush().color().lightness() < light_plot.lightness()
     change_theme(qtbot, window, "light", accept=False)

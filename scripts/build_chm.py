@@ -14,12 +14,11 @@ BASENAME = "stoner_image"
 
 def _find_compiler(explicit: str | None) -> Path:
     """Find HTML Help Workshop using an override, PATH or its install location."""
-    requested = explicit or os.environ.get("HHC")
-    if requested:
-        compiler = Path(requested)
-        if compiler.is_file():
-            return compiler.resolve()
-        raise FileNotFoundError(f"HTML Help compiler not found: {requested}")
+    if explicit:
+        compiler = Path(explicit).resolve()
+        if compiler.name.casefold() != "hhc.exe" or not compiler.is_file():
+            raise FileNotFoundError(f"Expected a path to an installed hhc.exe: {explicit}")
+        return compiler
     on_path = shutil.which("hhc.exe")
     if on_path:
         return Path(on_path).resolve()
@@ -39,14 +38,14 @@ def _build_chm(compiler: Path) -> Path:
     staged = ROOT / "src" / "stoner_image" / "help" / f"{BASENAME}.chm"
     with tempfile.TemporaryDirectory(dir=output) as temporary:
         work = Path(temporary)
-        # Both build tools receive fixed arguments without a command shell.
+        # The build tools receive fixed arguments without a command shell.
         subprocess.run(  # nosec B603
             [sys.executable, "-m", "sphinx", "-n", "-W", "-b", "htmlhelp", str(ROOT / "docs"), str(work)],
             check=True,
         )
-        result = subprocess.run(  # nosec B603
-            [str(compiler), f"{BASENAME}.hhp"], cwd=work, check=False
-        )
+        # Run the installed compiler chosen by the build operator with a fixed project filename.
+        # nosemgrep: dangerous-subprocess-use-tainted-env-args
+        result = subprocess.run([compiler, f"{BASENAME}.hhp"], cwd=work, check=False)  # nosec B603
         compiled = work / f"{BASENAME}.chm"
         # HHC can return 1 on success, so also check the fresh file and its signature.
         if result.returncode not in (0, 1) or not compiled.is_file():

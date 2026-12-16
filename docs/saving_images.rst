@@ -3,7 +3,8 @@ Save or copy an image
 
 Use :menuselection:`File --> Save image as PNG` after opening a saved image or
 capturing a camera frame. This saves the adjusted image pixels at the source
-resolution.
+resolution. On Windows, the standard Save dialog lets you browse local folders
+and network drives available to your Windows session.
 
 When the image has committed regions, the PNG alpha channel stores their status.
 Included pixels are fully opaque, excluded pixels are 90% transparent, and

@@ -34,7 +34,7 @@ from .appearance import (
     font_size_preference,
 )
 from .imaging import CameraFeed, image_to_rgb, rgb_to_image
-from .measurement import ROI, Measurement, Polygon, channel_histograms, greyscale
+from .measurement import ROI, Draft, Measurement, Polygon, channel_histograms, greyscale
 from .panels import ControlsPanel, LinearCalibrationDialog, SourcePanel
 from .viewer import ChannelHistograms, ImageView
 
@@ -266,7 +266,6 @@ class MainWindow(QMainWindow):
             QApplication.setStyle(style)
         palette = QPalette() if mode == "system" else application_palette(mode == "dark")
         QApplication.setPalette(palette)
-        QApplication.setAttribute(Qt.ApplicationAttribute.AA_DontUseNativeDialogs, mode != "system")
         self._update_plot_colors()
 
     def _update_plot_colors(self) -> None:
@@ -661,24 +660,30 @@ class MainWindow(QMainWindow):
         self.remove_action.setEnabled(draft is not None and idle)
         self.cancel_action.setEnabled(draft is not None or not idle)
         self.copy_overlay_action.setEnabled(model is not None and bool(count or model.regions))
-        if drawing_polygon:
-            self.controls.preview.setText("Click vertices. Close with C or click the first vertex.")
-        elif draft is not None:
-            hint = "Drag the histogram edges to adjust the match."
+        self.controls.preview.setText(self._preview_text(draft, count))
+        self.image.show_regions(model)
+
+    def _preview_text(self, draft: Draft | None, count: int) -> str:
+        """Describe the current preview or how to start one."""
+        if self.image.drawing_polygon:
+            return "Click vertices. Close with C or click the first vertex."
+        if draft is not None:
             if draft.polygon is not None:
                 hint = "Press Enter to include or Shift+Enter to exclude."
-            elif not count:
+            elif count:
+                hint = "Drag the histogram edges to adjust the match."
+            else:
                 hint = "Adjust the histogram ranges or choose a new seed."
-            self.controls.preview.setText(f"{count:,} px in preview\n{hint}")
-        elif self._live:
-            self.controls.preview.setText("Capture a frame to measure.")
-        elif model is not None and self.controls.selection_tool.current_tool == "polygon":
-            self.controls.preview.setText("Click along the outline to draw a polygon.")
-        elif model is not None and self.controls.selection_tool.current_tool is not None:
-            self.controls.preview.setText("Drag over a representative patch of film.")
-        else:
-            self.controls.preview.setText("Select a film pixel to begin.")
-        self.image.show_regions(model)
+            return f"{count:,} px in preview\n{hint}"
+        if self._live:
+            return "Capture a frame to measure."
+        if self.measurement is not None:
+            tool = self.controls.selection_tool.current_tool
+            if tool == "polygon":
+                return "Click along the outline to draw a polygon."
+            if tool is not None:
+                return "Drag over a representative patch of film."
+        return "Select a film pixel to begin."
 
     def _morph_preview(self, *, dilate: bool) -> None:
         """Grow or shrink the active colour-matching preview."""

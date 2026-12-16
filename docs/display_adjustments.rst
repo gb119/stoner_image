@@ -27,6 +27,14 @@ point to remove it. The input and output axes run from zero to one, where one
 is the maximum channel intensity. **Reset curve** restores the active channel's
 diagonal.
 
+.. figure:: _examples/walkthrough-curves-dark.png
+   :alt: Dark-mode Stoner Image showing a Value curve above the diagonal and the adjusted microscope image.
+   :width: 100%
+
+   Raising a point on the **Value** curve brightens the corresponding
+   intensities in all three channels. The image and histograms update as you
+   edit the curve.
+
 The sliders apply after automatic correction, followed by the shared Value
 curve and then the individual channel curves. They recalculate an active
 colour-matching trial using its current ranges. Regions you have already
