@@ -20,6 +20,8 @@ measured magnetic moment by that volume gives the film's average magnetisation.
 The [user guide](docs/) includes a real film and substrate image, a synthetic
 image with a known area, and dark-mode screenshots of the measurement workflow.
 
+![Stoner Image in dark mode showing the microscope image, colour histograms and Curves tab][app-screenshot]
+
 ## Install with Miniforge
 
 In a Miniforge Prompt, install the released package from the `phygbu` channel.
@@ -196,6 +198,7 @@ Copyright © 2026 University of Leeds. Stoner Image is released under the [MIT L
 [codacy]: https://docs.codacy.com/coverage-reporter/
 [docs-badge]: https://github.com/gb119/stoner_image/actions/workflows/docs.yml/badge.svg?branch=main
 [published-docs]: https://gb119.github.io/stoner_image/index.html
+[app-screenshot]: docs/_examples/walkthrough-curves-dark.png
 [pypi-version-badge]: https://img.shields.io/pypi/v/stoner-image
 [pypi-package]: https://pypi.org/project/stoner-image/
 [conda-version-badge]: https://img.shields.io/conda/v/phygbu/stoner_image?label=conda
