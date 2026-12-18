@@ -32,9 +32,10 @@ released package from the `phygbu` channel.
 
 ```powershell
 conda create -n stoner_image -c phygbu -c conda-forge python=3.13 stoner_image
-conda activate stoner_image
-stoner-image
 ```
+
+Open **Stoner Image (stoner_image)** from the Windows Start menu, or run
+`conda run -n stoner_image stoner-image` from a terminal.
 
 To open an image directly, append its path to the launch command. On Windows, the
 application selects the [Qt Windows Media Foundation backend][qt-multimedia]
@@ -56,16 +57,20 @@ display adjustments for that image.
 
 ### Windows Start menu and taskbar
 
-After installing Stoner Image, run the shortcut installer from the repository
-in a PowerShell session with `CONDA_EXE` set to your Conda executable.
+Conda with `menuinst` 2 adds **Stoner Image (stoner_image)** to the Windows
+Start menu when shortcuts are enabled. You can pin it to the taskbar. The
+shortcut starts the app in its installed environment without a PowerShell script
+or a change to execution policy.
+
+For an editable checkout, run the shortcut installer from the repository in a
+PowerShell session with `CONDA_EXE` set to your Conda executable.
 
 ```powershell
 .\scripts\install_windows_start_menu.ps1
 ```
 
-Open **Stoner Image** from the Start menu or pin that shortcut to the taskbar.
-The shortcut launches the `stoner_image` Conda environment and uses the installed
-application icon. Run the installer again if you move the checkout or environment.
+The checkout shortcut appears as **Stoner Image**. Run the installer again if
+you move the checkout or environment.
 
 ## Measure a film
 

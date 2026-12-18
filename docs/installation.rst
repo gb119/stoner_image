@@ -12,8 +12,9 @@ from ``conda-forge``.
 .. code-block:: powershell
 
    conda create -n stoner_image -c phygbu -c conda-forge python=3.13 stoner_image
-   conda activate stoner_image
-   stoner-image
+
+Open **Stoner Image (stoner_image)** from the Start menu, or run
+``conda run -n stoner_image stoner-image`` from a terminal.
 
 If the environment already exists, install the package into it with
 ``conda install -n stoner_image -c phygbu -c conda-forge stoner_image``.
@@ -57,17 +58,21 @@ Open a saved image or camera frame
 Start menu and taskbar
 ----------------------
 
-If you have a repository checkout, open PowerShell from that directory with
-``CONDA_EXE`` set to your Conda executable. Run the installer for your Windows
-account.
+Conda with ``menuinst`` 2 adds **Stoner Image (stoner_image)** to the Windows
+Start menu when shortcuts are enabled. The name reflects the installation
+environment. You can pin the shortcut to the taskbar. It launches the app
+through Conda without a PowerShell script or a change to execution policy.
+
+For an editable installation from a repository checkout, open PowerShell
+in the checkout with ``CONDA_EXE`` set to your Conda executable. Run the
+installer for your Windows account.
 
 .. code-block:: powershell
 
    .\scripts\install_windows_start_menu.ps1
 
-Open **Stoner Image** from the Start menu. You can pin the shortcut to the
-taskbar. Run the installer again if you move the checkout or the Conda
-environment.
+The checkout shortcut appears as **Stoner Image**. Run the installer again
+if you move the checkout or the Conda environment.
 
 Choose a theme and font size
 ----------------------------

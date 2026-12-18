@@ -10,7 +10,9 @@ source:
 build:
   number: 0
   noarch: python
-  script: {{ PYTHON }} -m pip install . --no-deps --no-build-isolation
+  script:
+    - '"{{ PYTHON }}" -m pip install . --no-deps --no-build-isolation'
+    - '"{{ PYTHON }}" "{{ RECIPE_DIR }}/install_menu.py"'
   entry_points:
     - stoner-image = stoner_image.app:main
 
@@ -32,6 +34,13 @@ test:
     - stoner_image.app
   commands:
     - stoner-image --version
+    - >-
+      python -c "import json, sys; from pathlib import Path;
+      from stoner_image import APP_ICON, APP_USER_MODEL_ID;
+      menu = Path(sys.prefix) / 'Menu';
+      item, = json.loads((menu / 'stoner_image.json').read_text(encoding='utf-8'))['menu_items'];
+      assert item['platforms']['win']['app_user_model_id'] == APP_USER_MODEL_ID;
+      assert (menu / APP_ICON.name).read_bytes() == APP_ICON.read_bytes()"
     - >-
       python -c "from importlib.resources import files;
       assert files('stoner_image').joinpath('help', 'stoner_image.chm').read_bytes().startswith(b'ITSF')"
